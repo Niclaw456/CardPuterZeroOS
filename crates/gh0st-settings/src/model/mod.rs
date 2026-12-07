@@ -190,6 +190,8 @@ pub enum Command {
     AppFolder(String),
     /// Put app `.0` in home folder `.1`, or in none when empty.
     SetAppFolder(String, String),
+    /// Uninstall the package behind app `.0`, after a confirm.
+    Uninstall(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

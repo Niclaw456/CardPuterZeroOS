@@ -364,6 +364,8 @@ pub struct Home {
     entries: Vec<Entry>,
     /// The pins file's lines: an app's file, or `folder:<name>`.
     pins: Vec<String>,
+    /// The order set by hand, as pin keys. Unlisted ones follow.
+    order: Vec<String>,
     /// The folder open, by name. None: home itself.
     open: Option<String>,
     /// Indices into `entries`, in the order shown.
@@ -387,6 +389,7 @@ impl Home {
             query: String::new(),
             entries: with_folders(entries, art_sizes(t)),
             pins: pins.to_vec(),
+            order: Vec::new(),
             open: None,
             shown: Vec::new(),
             selected: 0,
@@ -842,8 +845,62 @@ impl Home {
                 (e.is_folder && folder.is_empty()) || (!e.is_folder && e.folder == folder)
             })
             .collect();
-        items.sort_by_cached_key(|&i| self.pin(&self.entries[i]).unwrap_or(usize::MAX));
+        items.sort_by_cached_key(|&i| {
+            let e = &self.entries[i];
+            let key = pin_key(e);
+            let placed = self.order.iter().position(|o| *o == key);
+            (
+                self.pin(e).unwrap_or(usize::MAX),
+                placed.unwrap_or(usize::MAX),
+            )
+        });
         items
+    }
+
+    /// The order set by hand, taken before the next `replace_entries`.
+    pub fn set_order(&mut self, order: Vec<String>) {
+        self.order = order;
+    }
+
+    /// Moves the selected tile one step, `d` is -1 or 1, past its neighbour
+    /// in the same group: pins among pins, the rest among the rest. Returns
+    /// the list to save, the pins (true) or the order (false).
+    pub fn move_selected(&mut self, d: i32) -> Option<(bool, Vec<String>)> {
+        if !self.query.is_empty() {
+            return None;
+        }
+        let from = self.selected;
+        let to = from
+            .checked_add_signed(d as isize)
+            .filter(|&t| t < self.shown.len())?;
+        let (a, b) = (
+            &self.entries[self.shown[from]],
+            &self.entries[self.shown[to]],
+        );
+        let (pa, pb) = (self.pin(a), self.pin(b));
+        if pa.is_some() != pb.is_some() {
+            return None;
+        }
+        let pinned = pa.is_some();
+        self.shown.swap(from, to);
+        let keys: Vec<String> = self
+            .shown
+            .iter()
+            .map(|&i| pin_key(&self.entries[i]))
+            .filter(|k| self.pins.contains(k) == pinned)
+            .collect();
+        // This level's group in its new order, then everything else as it was.
+        let old = if pinned { &self.pins } else { &self.order };
+        let rest = old.iter().filter(|k| !keys.contains(k)).cloned();
+        let list: Vec<String> = keys.iter().cloned().chain(rest).collect();
+        if pinned {
+            self.pins = list.clone();
+        } else {
+            self.order = list.clone();
+        }
+        self.anim = None;
+        self.select(to);
+        Some((pinned, list))
     }
 
     fn refilter(&mut self) {
@@ -1268,7 +1325,11 @@ mod tests {
     use super::*;
 
     fn home(names: &[&str], layout: Layout) -> Home {
-        let entries = names
+        Home::new(letters(names), &[], layout, &Theme::default())
+    }
+
+    fn letters(names: &[&str]) -> Vec<Entry> {
+        names
             .iter()
             .map(|n| Entry {
                 id: n.to_lowercase(),
@@ -1279,8 +1340,7 @@ mod tests {
                 folder: String::new(),
                 is_folder: false,
             })
-            .collect();
-        Home::new(entries, &[], layout, &Theme::default())
+            .collect()
     }
 
     /// TEN with Camera, Music and Recorder in "Media".
@@ -1304,6 +1364,32 @@ mod tests {
                 is_folder: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_tile_moves_by_hand_and_keeps_its_place() {
+        let mut h = home(&["A", "B", "C", "D"], Layout::Grid);
+        h.select(2);
+        assert_eq!(
+            h.move_selected(-1),
+            Some((false, ["a", "c", "b", "d"].map(String::from).to_vec()))
+        );
+        assert_eq!(names(&h), ["A", "C", "B", "D"]);
+        assert_eq!(h.selected().map(|e| e.name.as_str()), Some("C"));
+        assert_eq!(h.move_selected(-1).map(|m| m.0), Some(false));
+        assert_eq!(h.move_selected(-1), None, "nothing before the first");
+        // The order holds through a rescan.
+        h.replace_entries(letters(&["A", "B", "C", "D"]), &[]);
+        assert_eq!(names(&h), ["C", "A", "B", "D"]);
+    }
+
+    #[test]
+    fn a_pin_moves_only_among_pins() {
+        let mut h = home(&["A", "B", "C"], Layout::Grid);
+        h.replace_entries(letters(&["A", "B", "C"]), &["c".into()]);
+        assert_eq!(names(&h), ["C", "A", "B"]);
+        h.select(0);
+        assert_eq!(h.move_selected(1), None, "a pin stays before the rest");
     }
 
     fn names(h: &Home) -> Vec<&str> {

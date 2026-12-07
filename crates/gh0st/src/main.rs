@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+mod appremove;
 mod audio;
 mod auth;
 mod boot;

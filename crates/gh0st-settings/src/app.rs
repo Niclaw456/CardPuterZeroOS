@@ -1150,6 +1150,18 @@ impl Settings {
             // The shell brings Updates up over Settings, and Settings back
             // when it closes.
             Command::OpenUpdates => cx.open("update"),
+            Command::Uninstall(file) => {
+                let name = self.app(&file).map(|a| a.name.clone()).unwrap_or_default();
+                self.ask(
+                    Dialog::Confirm {
+                        title: format!("Uninstall {name}?"),
+                        line: "Its package goes. Your files stay.".into(),
+                        yes: "uninstall",
+                        no: "cancel",
+                    },
+                    Ask::Confirm(Command::Uninstall(file)),
+                );
+            }
             Command::DnsServers => {
                 let now = self.state.nm.dns.replace(',', ", ");
                 self.ask_dns(&now);
@@ -1415,6 +1427,13 @@ impl Settings {
                 }
                 _ => self.reject(cx, "Six digits", Ask::BtPasskey, &text),
             },
+            Ask::Confirm(Command::Uninstall(file)) => {
+                let name = self.app(&file).map(|a| a.name.clone()).unwrap_or_default();
+                let stem = file.trim_end_matches(".desktop").to_string();
+                self.back(cx);
+                self.helper(cx, &["app-remove", &stem], &format!("Uninstalled {name}"));
+                cx.toast(&format!("Uninstalling {name}\u{2026}"));
+            }
             Ask::Confirm(_) => {}
             Ask::EdgeChannel => self.helper(cx, &["update-channel", "edge"], "Edge: every build"),
             Ask::SharePassword(name) => {

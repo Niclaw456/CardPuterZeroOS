@@ -464,6 +464,8 @@ struct Shell {
     esc_armed: bool,
     /// Home's menu, open on 8.
     home_menu: Option<HomeMenu>,
+    /// Home's selected tile moves with the arrows, from the menu's Move.
+    moving: bool,
     /// Every notice shown, newest first: posted and not dismissed.
     notices: Vec<Notice>,
     /// Ids and times already seen, so only a new post toasts.
@@ -741,6 +743,7 @@ impl Shell {
             enter_armed: false,
             esc_armed: false,
             home_menu: None,
+            moving: false,
             notices: Vec::new(),
             notices_known: Vec::new(),
             dismissed: Dismissed::load(&notify::dismissed_path()),
@@ -2021,6 +2024,7 @@ impl Shell {
             })
             .collect();
         self.pictures.retain(|p, _| live.contains(&p));
+        self.home.set_order(apps::load_order());
         self.home.replace_entries(entries, &self.pins);
         self.dirty = true;
     }
@@ -3249,6 +3253,7 @@ impl Shell {
         self.lock.rest();
         self.probe_retried = false;
         self.home_menu = None;
+        self.moving = false;
         self.power = None;
         self.lock_slide = None;
         self.esc_hold.cancel();
@@ -5227,7 +5232,43 @@ impl Shell {
         }
     }
 
+    /// Moving a tile: the arrows step it, Enter or Esc puts it down.
+    fn move_key(&mut self, k: &Key) {
+        if k.state == State::Release {
+            return;
+        }
+        self.dirty = true;
+        if k.is(code::ENTER) || k.is(code::ESC) {
+            if k.state == State::Press {
+                self.moving = false;
+                self.toast("Order saved".to_string());
+            }
+            return;
+        }
+        let d = match k.nav(true) {
+            Some(keys::Nav::Left | keys::Nav::Up) => -1,
+            Some(keys::Nav::Right | keys::Nav::Down) => 1,
+            _ => return,
+        };
+        let Some((pinned, list)) = self.home.move_selected(d) else {
+            return;
+        };
+        let saved = if pinned {
+            self.pins = list.clone();
+            apps::save_pins(&list)
+        } else {
+            apps::save_order(&list)
+        };
+        if let Err(e) = saved {
+            self.toast(format!("Couldn't save the order: {e}"));
+        }
+    }
+
     fn nav_key(&mut self, k: Key) {
+        if self.moving {
+            self.move_key(&k);
+            return;
+        }
         // Held, Esc opens the power dialog. Esc out of search never starts
         // it: that press was search's. In a folder it is Back, at once.
         if k.is(code::ESC) {
@@ -5279,6 +5320,7 @@ impl Shell {
             }
             Some('8') => self.open_menu(0),
             Some('p') => self.toggle_pin(),
+            Some('m') => self.start_move(),
             Some('o') if self.home.selected().is_some_and(|e| !e.is_folder) => {
                 self.open_menu(MenuAct::Folder.row());
                 self.open_folder_card();
@@ -5306,6 +5348,7 @@ impl Shell {
             .map(|&act| {
                 let (label, value, keys) = match act {
                     MenuAct::Pin => (pin.clone(), String::new(), "p"),
+                    MenuAct::Move => ("Move".into(), String::new(), "m"),
                     MenuAct::Folder => (
                         "Folder".into(),
                         match app.map(|f| apps::folder(&self.config, f)) {
@@ -5328,7 +5371,7 @@ impl Shell {
                     MenuAct::Power => ("Power".into(), String::new(), "Esc"),
                 };
                 let dim = match act {
-                    MenuAct::Pin => target.is_none(),
+                    MenuAct::Pin | MenuAct::Move => target.is_none(),
                     MenuAct::Folder => app.is_none(),
                     _ => false,
                 };
@@ -5398,6 +5441,7 @@ impl Shell {
             None if k.is(code::TAB) => Some(MenuAct::Lock),
             None => match k.ch {
                 Some('p') => Some(MenuAct::Pin),
+                Some('m') => Some(MenuAct::Move),
                 Some('o') => Some(MenuAct::Folder),
                 Some('l') => Some(MenuAct::Layout),
                 Some('s') => Some(MenuAct::Find),
@@ -5420,6 +5464,7 @@ impl Shell {
                     self.toggle_pin_of(&t.pin, &t.name);
                 }
             }
+            MenuAct::Move => self.start_move(),
             MenuAct::Folder => {
                 let t = self.t;
                 if let Some(m) = self.home_menu.as_mut() {
@@ -5571,6 +5616,14 @@ impl Shell {
             self.sound(Sound::Move);
         }
         self.dirty = true;
+    }
+
+    fn start_move(&mut self) {
+        if let Some(name) = self.home.selected().map(|e| e.name.clone()) {
+            self.moving = true;
+            self.dirty = true;
+            self.toast(format!("Moving {name}: arrows, then Enter"));
+        }
     }
 
     /// Pins the selected app or folder, or unpins it.
@@ -7098,6 +7151,8 @@ mod tests {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuAct {
     Pin,
+    /// The arrows move the selected tile.
+    Move,
     Folder,
     Layout,
     Find,
@@ -7109,10 +7164,11 @@ enum MenuAct {
 
 impl MenuAct {
     /// The rows, top to bottom.
-    const ALL: [MenuAct; 7] = [
+    const ALL: [MenuAct; 8] = [
         MenuAct::Pin,
         MenuAct::Folder,
         MenuAct::Layout,
+        MenuAct::Move,
         MenuAct::Find,
         MenuAct::Notices,
         MenuAct::Lock,

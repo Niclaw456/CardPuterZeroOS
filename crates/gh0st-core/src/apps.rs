@@ -112,6 +112,35 @@ pub fn pins_path() -> std::path::PathBuf {
         .join(".local/state/gh0st/pinned")
 }
 
+/// Home's order, set by hand: an app's file or `folder:<name>` a line.
+pub fn order_path() -> std::path::PathBuf {
+    pins_path().with_file_name("order")
+}
+
+pub fn load_order() -> Vec<String> {
+    lines_of(&order_path())
+}
+
+pub fn save_order(order: &[String]) -> std::io::Result<()> {
+    let path = order_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    crate::config::write_atomic(&path, (order.join("\n") + "\n").as_bytes())
+}
+
+fn lines_of(path: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .map(|s| {
+            s.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn load_pins() -> Vec<String> {
     std::fs::read_to_string(pins_path())
         .map(|s| {

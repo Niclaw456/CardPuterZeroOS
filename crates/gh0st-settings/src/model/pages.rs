@@ -728,6 +728,14 @@ pub fn build(id: &PageId, s: &State) -> Page {
                     ]
                     .into_iter()
                     .chain(isolation_rows(&a))
+                    .chain((!a.ours && a.exempt.is_none()).then(|| {
+                        Item::new(
+                            "trash-2",
+                            "Uninstall",
+                            Value::Chevron,
+                            Act::Run(Command::Uninstall(f())),
+                        )
+                    }))
                     .collect(),
                 ),
                 vec![],

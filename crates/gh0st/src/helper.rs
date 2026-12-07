@@ -38,6 +38,7 @@
 //!     gh0st-helper store-refresh
 //!     gh0st-helper store-install [--mirror auto|github|china] PKG[=VER]...   password
 //!     gh0st-helper store-remove PKG              password
+//!     gh0st-helper app-remove STEM               password
 //!     gh0st-helper store-upgrade [--mirror auto|github|china]          password
 //!     gh0st-helper user-create NAME              setup only, the new password
 //!     gh0st-helper setup-finish                  setup only
@@ -185,6 +186,8 @@ pub enum Verb {
     StoreInstall(Mirror, Vec<String>),
     StoreRemove(String),
     StoreUpgrade(Mirror),
+    /// Uninstall the package behind an app on home (`appremove.rs`).
+    AppRemove(String),
     /// An app in its sandbox (on), or taken out of it.
     Isolation(String, bool),
     /// USB drives (`drive.rs`): a part by kernel name, a disk, or none.
@@ -227,6 +230,7 @@ impl Verb {
             | Verb::StoreInstall(..)
             | Verb::StoreRemove(_)
             | Verb::StoreUpgrade(_)
+            | Verb::AppRemove(_)
             | Verb::FilesWorker
             // As strong as sudo: a package runs scripts as root.
             | Verb::DebInstall(..)
@@ -347,6 +351,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["apt-clean"] => Verb::AptClean,
         ["store-refresh"] => Verb::StoreRefresh,
         ["store-remove", p] if store::is_package(p) => Verb::StoreRemove(p.to_string()),
+        ["app-remove", s] if unsandboxed::is_stem(s) => Verb::AppRemove(s.to_string()),
         ["store-upgrade"] => Verb::StoreUpgrade(Mirror::Auto),
         ["store-upgrade", "--mirror", m] => Verb::StoreUpgrade(Mirror::parse(m)?),
         ["store-install", "--mirror", m, rest @ ..] => {
@@ -1318,6 +1323,7 @@ fn act(v: Verb) -> Result<(), String> {
             store_job(Job::Remove(p), Mirror::Auto)
         }
         Verb::StoreUpgrade(m) => store_job(Job::Upgrade, m),
+        Verb::AppRemove(s) => crate::appremove::remove(&s),
         Verb::DebInstall(path, update) => {
             if in_setup() {
                 return Err("not during setup".into());
