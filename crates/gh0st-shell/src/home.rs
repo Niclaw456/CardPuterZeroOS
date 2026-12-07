@@ -22,7 +22,7 @@ use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::image::Image;
 use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets::{self, AppItem, Status, Visual};
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -379,6 +379,10 @@ pub struct Home {
     art: (i32, i32),
     animations: bool,
     anim: Option<Anim>,
+    /// The selected name's slide, set as each frame draws.
+    marquee: Cell<Marquee>,
+    /// The time of the frame being drawn, for the grid's marquee.
+    drawn_at: Cell<u64>,
 }
 
 impl Home {
@@ -398,6 +402,8 @@ impl Home {
             art: art_sizes(t),
             animations: true,
             anim: None,
+            marquee: Cell::new(Marquee::default()),
+            drawn_at: Cell::new(0),
         };
         h.refilter();
         h
@@ -933,7 +939,33 @@ impl Home {
 
     /// When the next animation frame is due, if anything moves.
     pub fn next_frame(&self, now: u64) -> Option<u64> {
-        self.anim.map(|a| a.next_frame(now))
+        match self.anim {
+            Some(a) => Some(a.next_frame(now)),
+            None => self.marquee.get().slide(now).1,
+        }
+    }
+
+    /// The selected name's shift now. A new selection starts it over; a
+    /// name that fits, or a moving screen, holds it still.
+    fn marquee_at(&self, over: i32, now: u64) -> i32 {
+        let key = self.shown.get(self.selected).copied();
+        let mut m = self.marquee.get();
+        if m.key != key {
+            m = Marquee {
+                key,
+                since: now,
+                over: 0,
+            };
+        }
+        m.over = if self.mode == Mode::Nav { over } else { 0 };
+        // While the screen moves, the slide waits to start after it.
+        if self.anim.is_some() {
+            m.since = now;
+            self.marquee.set(m);
+            return 0;
+        }
+        self.marquee.set(m);
+        m.slide(now).0
     }
 
     /// Drops a finished animation. Called after each drawn frame.
@@ -944,6 +976,9 @@ impl Home {
     }
 
     pub fn draw(&self, c: &mut Canvas, t: &Theme, status: &Status, now: u64) {
+        self.drawn_at.set(now);
+        // Not a grid: no slide unless the row's middle card sets one.
+        self.marquee_at(0, now);
         c.clear(widgets::body(t), t.c.bg);
         match self.open.as_deref().filter(|_| self.mode == Mode::Nav) {
             Some(name) => {
@@ -1011,7 +1046,13 @@ impl Home {
             let r = self.geo.tile(index - top);
             let r = Rect::new(r.x + dx, r.y, r.w, r.h);
             let item = self.item(t, index, false);
-            widgets::tile_content(c, t, r, &item, index == self.selected);
+            if index == self.selected {
+                let over = widgets::tile_label_over(t, r, item.label, true);
+                let off = self.marquee_at(over, self.drawn_at.get());
+                widgets::tile_content_scrolled(c, t, r, &item, true, off);
+            } else {
+                widgets::tile_content(c, t, r, &item, false);
+            }
         }
     }
 
@@ -1092,7 +1133,12 @@ impl Home {
                 let pc = if centre { t.c.accent } else { t.c.muted };
                 icon::draw(c, "pin", IconSize::Tiny, x, y - (f.cap() + s) / 2, pc);
             }
-            f.draw_elided(c, x + pin, y, &e.name, room, col);
+            let off = if centre {
+                self.marquee_at((f.measure(&e.name) - room).max(0), now)
+            } else {
+                0
+            };
+            f.draw_scrolled(c, x + pin, y, &e.name, room, off, col);
         }
     }
 
@@ -1320,6 +1366,47 @@ pub fn visual<'a>(t: &Theme, icon: &'a Icon, name: &str, size: Size) -> Visual<'
     }
 }
 
+/// A selected name too long for its tile slides left to its end and back,
+/// twice, then rests at its start.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Marquee {
+    /// The selected entry, so a new one starts over.
+    key: Option<usize>,
+    since: u64,
+    /// Pixels past the room; 0 fits and never slides.
+    over: i32,
+}
+
+impl Marquee {
+    const REST_MS: u64 = 1000;
+    const PX_PER_S: u64 = 30;
+    const FRAME_MS: u64 = 50;
+    const PASSES: u64 = 2;
+
+    /// The shift at `now`, and when it next changes.
+    fn slide(&self, now: u64) -> (i32, Option<u64>) {
+        if self.over <= 0 {
+            return (0, None);
+        }
+        let run = self.over as u64 * 1000 / Self::PX_PER_S;
+        let cycle = 2 * Self::REST_MS + run;
+        let t = now.saturating_sub(self.since);
+        if t >= Self::PASSES * cycle {
+            return (0, None);
+        }
+        let start = self.since + t / cycle * cycle;
+        let u = t % cycle;
+        if u < Self::REST_MS {
+            (0, Some(start + Self::REST_MS))
+        } else if u < Self::REST_MS + run {
+            let px = ((u - Self::REST_MS) * Self::PX_PER_S / 1000) as i32;
+            (px.min(self.over), Some(now + Self::FRAME_MS))
+        } else {
+            (self.over, Some(start + cycle))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1364,6 +1451,21 @@ mod tests {
                 is_folder: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_long_name_slides_twice_then_rests() {
+        let m = Marquee {
+            key: Some(0),
+            since: 0,
+            over: 30,
+        };
+        assert_eq!(m.slide(500), (0, Some(1000)));
+        assert_eq!(m.slide(1500).0, 15);
+        assert_eq!(m.slide(2500), (30, Some(3000)));
+        assert_eq!(m.slide(3000), (0, Some(4000)), "the second pass");
+        assert_eq!(m.slide(6000), (0, None), "then still");
+        assert_eq!(Marquee::default().slide(0), (0, None));
     }
 
     #[test]

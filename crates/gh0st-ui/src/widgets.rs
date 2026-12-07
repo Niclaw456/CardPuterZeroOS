@@ -1073,6 +1073,24 @@ pub fn tile(c: &mut Canvas, t: &Theme, r: Rect, item: &AppItem, selected: bool) 
 
 /// A tile without its selection frame, for when the frame is animating.
 pub fn tile_content(c: &mut Canvas, t: &Theme, r: Rect, item: &AppItem, selected: bool) {
+    tile_content_scrolled(c, t, r, item, selected, 0);
+}
+
+/// How far a tile's name runs past its room, in pixels; 0 when it fits.
+pub fn tile_label_over(t: &Theme, r: Rect, label: &str, selected: bool) -> i32 {
+    let f = if selected { t.f.small_bold } else { t.f.small };
+    (f.measure(label) - (r.w - 8)).max(0)
+}
+
+/// A tile whose long name is shifted `scroll` pixels, for home's marquee.
+pub fn tile_content_scrolled(
+    c: &mut Canvas,
+    t: &Theme,
+    r: Rect,
+    item: &AppItem,
+    selected: bool,
+    scroll: i32,
+) {
     // Badge and name as one block, with even room from the frame to the
     // badge and from the name's baseline to the frame; descenders use the
     // room below.
@@ -1092,7 +1110,7 @@ pub fn tile_content(c: &mut Canvas, t: &Theme, r: Rect, item: &AppItem, selected
     let col = if selected { t.c.fg } else { soft(t) };
     let w = f.measure(item.label).min(r.w - 8);
     let y = br.bottom() + gap + f.cap();
-    f.draw_elided(c, r.x + (r.w - w) / 2, y, item.label, r.w - 8, col);
+    f.draw_scrolled(c, r.x + (r.w - w) / 2, y, item.label, r.w - 8, scroll, col);
 }
 
 /// A count on a badge's top-right corner, in accent, ringed in the

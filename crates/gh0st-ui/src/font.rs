@@ -4,6 +4,7 @@
 
 use crate::canvas::{Canvas, Mask4};
 use crate::color::Color;
+use crate::geom::Rect;
 
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
@@ -187,6 +188,29 @@ impl BakedFont {
     }
 
     /// Draws `s` cut to `max` px wide, ending in an ellipsis when cut.
+    /// A line too long for `max`, shifted left `off` pixels inside it. At
+    /// 0, or when it fits, the same as `draw_elided`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_scrolled(
+        &self,
+        c: &mut Canvas,
+        x: i32,
+        y: i32,
+        s: &str,
+        max: i32,
+        off: i32,
+        color: Color,
+    ) -> i32 {
+        if off <= 0 || self.measure(s) <= max {
+            return self.draw_elided(c, x, y, s, max, color);
+        }
+        let top = y - self.ascent;
+        let old = c.set_clip(Rect::new(x, top, max, self.ascent + self.descent.abs()));
+        let end = self.draw(c, x - off, y, s, color);
+        c.set_clip(old);
+        end.min(x + max)
+    }
+
     pub fn draw_elided(
         &self,
         c: &mut Canvas,
