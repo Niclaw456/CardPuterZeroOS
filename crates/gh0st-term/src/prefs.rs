@@ -12,6 +12,8 @@ pub mod key {
     pub const HISTORY: &str = "gh0st.term.history_kb";
     pub const ALT_ESC: &str = "gh0st.term.alt_esc";
     pub const CURSOR: &str = "gh0st.term.cursor";
+    /// A tapped Esc goes to the program, as in stock's CLI; Fn+Esc opens the menu.
+    pub const ESC_PROGRAM: &str = "gh0st.term.esc_program";
 }
 
 pub const WINDOWS: &[&str] = &["80x24", "100x30", "120x40", "132x43"];
@@ -19,7 +21,7 @@ pub const MODES: &[&str] = &["magnify", "fit"];
 pub const HISTORY_KB: &[i64] = &[256, 1024, 4096];
 pub const CURSORS: &[&str] = &["block", "underline", "bar"];
 
-const ROWS: usize = 7;
+const ROWS: usize = 8;
 
 pub struct Prefs {
     list: List,
@@ -74,6 +76,7 @@ impl Page for Prefs {
             Row::choice("History", &history),
             Row::choice("Cursor", &s.cursor),
             Row::toggle("Alt sends Esc", s.alt_esc),
+            Row::toggle("Esc goes to programs", s.esc_program),
         ];
         debug_assert_eq!(rows.len(), ROWS);
         ui.list(&self.list, &rows);
@@ -101,6 +104,7 @@ impl Page for Prefs {
             4 => s.set_int(key::HISTORY, step(HISTORY_KB, cur.history_kb, d)),
             5 => s.set_str(key::CURSOR, step(CURSORS, cur.cursor.as_str(), d)),
             6 => s.set_bool(key::ALT_ESC, !cur.alt_esc),
+            7 => s.set_bool(key::ESC_PROGRAM, !cur.esc_program),
             _ => {}
         }
         self.s = Some(Settings::from(s));
@@ -117,6 +121,7 @@ pub struct Settings {
     pub history_kb: i64,
     pub cursor: String,
     pub alt_esc: bool,
+    pub esc_program: bool,
 }
 
 impl Settings {
@@ -142,6 +147,7 @@ impl Settings {
                 .unwrap_or("block")
                 .to_string(),
             alt_esc: s.get_bool(key::ALT_ESC).unwrap_or(true),
+            esc_program: s.get_bool(key::ESC_PROGRAM).unwrap_or(false),
         }
     }
 }

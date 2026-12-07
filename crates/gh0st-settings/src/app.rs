@@ -466,6 +466,7 @@ impl Settings {
         s.nm = sysconf::nm_privacy(&nm_files());
         s.lock_password = config.lock_password();
         s.lock_after = config.lock_after_secs();
+        s.esc_hold_ms = config.esc_hold_ms();
         s.dark_wifi = config.dark_wifi_secs();
         s.hotspot.on = gh0st_core::status::hotspot();
         let (y, mon, d, h, min) = rt::local_ymdhm();
@@ -799,6 +800,15 @@ impl Settings {
                     .unwrap_or(2);
                 let next = LOCK_AFTERS[cycle(i, d, LOCK_AFTERS.len())];
                 cx.settings().set_int(key::LOCK_AFTER, next);
+            }
+            Setting::EscHold => {
+                let all = gh0st_core::esc::HOLD_CHOICES;
+                let i = all
+                    .iter()
+                    .position(|&t| t == self.state.esc_hold_ms)
+                    .unwrap_or(all.len() - 1);
+                let next = all[cycle(i, d, all.len())];
+                cx.settings().set_int(key::ESC_HOLD, next as i64);
             }
             _ => self.apply_system(s, d, cx),
         }

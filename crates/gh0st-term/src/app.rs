@@ -214,6 +214,8 @@ pub struct Term {
     window_size: (usize, usize),
     bar: bool,
     alt_esc: bool,
+    /// A tapped Esc goes to the program; Fn+Esc opens the menu.
+    esc_program: bool,
     history: usize,
     cursor: CursorShape,
     area: Rect,
@@ -290,6 +292,7 @@ impl Term {
             window_size: (80, 24),
             bar: true,
             alt_esc: true,
+            esc_program: false,
             history: 1 << 20,
             cursor: CursorShape::Block,
             // Set from the theme on start.
@@ -322,6 +325,7 @@ impl Term {
         self.layout = Layout::from_key(&s.mode);
         self.bar = s.bar;
         self.alt_esc = s.alt_esc;
+        self.esc_program = s.esc_program;
         self.history = (s.history_kb as usize) << 10;
         self.cursor = match s.cursor.as_str() {
             "underline" => CursorShape::Underline,
@@ -1300,6 +1304,12 @@ impl Term {
         match self.mode {
             Mode::View | Mode::Select { .. } => {}
             Mode::Find => self.find_key(k, cx),
+            // Only Fn+Esc reaches here as Esc: a plain tap went to `back`.
+            Mode::Typing if self.esc_program && k.code == gh0st_core::keys::code::ESC => {
+                if k.state == KeyState::Press {
+                    cx.open_menu();
+                }
+            }
             Mode::Typing => {
                 let Some(modes) = self.tab().map(|t| t.vt.t.modes) else {
                     return;
@@ -1629,7 +1639,7 @@ impl Page for Term {
     fn start(&mut self, cx: &mut Cx) {
         self.load(cx);
         // Esc opens the menu here: say once how a program gets it.
-        if cx.settings().get_bool(TOLD) != Some(true) {
+        if !self.esc_program && cx.settings().get_bool(TOLD) != Some(true) {
             cx.toast("Esc: menu. Fn Esc sends Esc");
             cx.settings().set_bool(TOLD, true);
         }
@@ -1672,6 +1682,8 @@ impl Page for Term {
             self.send(b"\x1b", cx);
         } else if self.waiting {
             cx.quit();
+        } else if self.mode == Mode::Typing && self.esc_program {
+            self.send(b"\x1b", cx);
         } else if self.mode == Mode::Typing {
             return true;
         } else {
@@ -1682,7 +1694,7 @@ impl Page for Term {
     }
 
     fn esc_menu(&self) -> bool {
-        self.mode == Mode::Typing && !self.yielded && !self.waiting
+        self.mode == Mode::Typing && !self.yielded && !self.waiting && !self.esc_program
     }
 
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
@@ -1784,7 +1796,7 @@ impl Page for Term {
         c.group("View");
         c.add(
             Command::action(cmd::SEND_ESC, "Send Esc")
-                .keys("Fn+Esc")
+                .keys(if self.esc_program { "Esc" } else { "Fn+Esc" })
                 .mode(TYPING, idle),
         );
         c.add(

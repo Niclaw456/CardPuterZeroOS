@@ -78,10 +78,14 @@ except ValueError:
 if os.path.exists(p):
     shutil.copy2(p, p + ".gh0st-orig")
 d.pop("gh0st.term.mode", None)
+d.pop("gh0st.term.esc_program", None)
 g = d.setdefault("gh0st", {})
 if not isinstance(g, dict):
     raise SystemExit("config.json has an odd gh0st key, left alone")
-g.setdefault("term", {})["mode"] = "fit"
+t = g.setdefault("term", {})
+t["mode"] = "fit"
+# A tapped Esc reaches the app, as in M5's CLI. Fn+Esc opens the menu.
+t["esc_program"] = True
 json.dump(d, open(p, "w"), indent=2)
 PY
 

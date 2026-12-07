@@ -141,6 +141,8 @@ pub mod key {
     pub const LOCK_AFTER: &str = "gh0st.lock.after";
     /// Seconds dark before Wi-Fi goes off; absent or negative is never.
     pub const DARK_WIFI_OFF: &str = "gh0st.dark.wifi_off";
+    /// Milliseconds Esc is held before the app in front closes.
+    pub const ESC_HOLD: &str = "gh0st.esc.hold_ms";
     /// The terminal home opens. Set by hand; none is the built-in one.
     pub const TERMINAL: &str = "gh0st.terminal";
     /// Where the Store downloads apps from: auto, github or china.
@@ -332,6 +334,15 @@ impl Config {
     pub fn lock_after_ms(&self) -> Option<u64> {
         let s = self.lock_after_secs();
         (s >= 0).then(|| secs_ms(s))
+    }
+
+    /// How long Esc is held to close an app: one of `esc::HOLD_CHOICES`.
+    pub fn esc_hold_ms(&self) -> u64 {
+        let ms = self.get_int(key::ESC_HOLD).unwrap_or(0);
+        crate::esc::HOLD_CHOICES
+            .into_iter()
+            .find(|&c| c as i64 == ms)
+            .unwrap_or(crate::esc::TERMINATE_MS)
     }
 
     pub fn dark_wifi_secs(&self) -> Option<i64> {

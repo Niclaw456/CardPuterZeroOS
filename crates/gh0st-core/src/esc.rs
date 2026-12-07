@@ -1,12 +1,14 @@
 //! Holding Esc closes the app in front, as in stock
-//! (`cp0_esc_exit_policy.hpp`): SIGTERM to its group at 3 s, SIGKILL 3 s
-//! later. It is the one way to close an app, ours or stock. Pure timing,
+//! (`cp0_esc_exit_policy.hpp`): SIGTERM to its group at 3 s (Settings can
+//! make it shorter), SIGKILL 3 s later. It is the one way to close an app, ours or stock. Pure timing,
 //! so the event loop arms one timer for `next_at`, and nothing wakes while
 //! Esc is up.
 
 /// Held past a tap: the strip shows, its line already part filled.
 pub const SHOW_MS: u64 = 500;
 pub const TERMINATE_MS: u64 = 3000;
+/// The hold times Settings offers.
+pub const HOLD_CHOICES: [u64; 3] = [1500, 2000, 3000];
 pub const KILL_GRACE_MS: u64 = 3000;
 /// How long the strip stays after an app says Esc reached its first page.
 pub const HINT_MS: u64 = 2000;
@@ -31,8 +33,9 @@ pub enum Phase {
     Killing,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct EscHold {
+    hold_ms: u64,
     pressed_at: Option<u64>,
     hint_until: Option<u64>,
     terminated_at: Option<u64>,
@@ -43,12 +46,31 @@ pub struct EscHold {
     at: u64,
 }
 
+impl Default for EscHold {
+    fn default() -> EscHold {
+        EscHold::new(TERMINATE_MS)
+    }
+}
+
 impl EscHold {
+    /// Held this long, the app gets SIGTERM. Kept above the strip's start.
+    pub fn new(hold_ms: u64) -> EscHold {
+        EscHold {
+            hold_ms: hold_ms.clamp(SHOW_MS + FRAME_MS, TERMINATE_MS),
+            pressed_at: None,
+            hint_until: None,
+            terminated_at: None,
+            killed: false,
+            up_since_kill: false,
+            at: 0,
+        }
+    }
+
     pub fn update(&mut self, now: u64, esc_down: bool) -> Decision {
         let mut d = Decision::default();
         if self.killed && esc_down && self.up_since_kill {
             // An app that outlived both signals can be held for again.
-            *self = EscHold::default();
+            *self = EscHold::new(self.hold_ms);
         }
         self.at = now;
         if self.hint_until.is_some_and(|t| now >= t) {
@@ -71,7 +93,7 @@ impl EscHold {
             return d;
         }
         let since = *self.pressed_at.get_or_insert(now);
-        if now.saturating_sub(since) >= TERMINATE_MS {
+        if now.saturating_sub(since) >= self.hold_ms {
             self.terminated_at = Some(now);
             self.hint_until = None;
             d.terminate = true;
@@ -99,8 +121,8 @@ impl EscHold {
         let hinted = self.hint_until.is_some_and(|t| now < t);
         match self.pressed_at {
             Some(p) if hinted || now >= p + SHOW_MS => {
-                let held = now.saturating_sub(p).min(TERMINATE_MS);
-                Phase::Holding((held * 1000 / TERMINATE_MS) as u16)
+                let held = now.saturating_sub(p).min(self.hold_ms);
+                Phase::Holding((held * 1000 / self.hold_ms) as u16)
             }
             None if hinted => Phase::Holding(0),
             _ => Phase::Hidden,
@@ -116,7 +138,7 @@ impl EscHold {
         let Some(p) = self.pressed_at else {
             return self.hint_until;
         };
-        let end = p + TERMINATE_MS;
+        let end = p + self.hold_ms;
         if self.hint_until.is_some() || self.at >= p + SHOW_MS {
             Some((self.at + FRAME_MS).min(end))
         } else {
@@ -223,5 +245,22 @@ mod tests {
         e.update(7000, true);
         assert_eq!(e.phase(7000), Phase::Hidden);
         assert!(e.update(10_000, true).terminate, "a new hold works");
+    }
+
+    #[test]
+    fn a_shorter_hold_closes_sooner() {
+        let mut e = EscHold::new(1500);
+        assert!(!e.update(0, true).terminate);
+        e.update(750, true);
+        assert_eq!(e.phase(750), Phase::Holding(500));
+        assert!(!e.update(1499, true).terminate);
+        assert!(e.update(1500, true).terminate);
+        assert!(e.update(4500, true).kill);
+    }
+
+    #[test]
+    fn a_hold_is_kept_in_range() {
+        assert_eq!(EscHold::new(0).hold_ms, SHOW_MS + FRAME_MS);
+        assert_eq!(EscHold::new(99_999).hold_ms, TERMINATE_MS);
     }
 }

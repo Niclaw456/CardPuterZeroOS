@@ -353,6 +353,8 @@ pub struct State {
     pub lock_password: bool,
     /// `gh0st.lock.after`: seconds of dark before a wake finds it locked.
     pub lock_after: i64,
+    /// `gh0st.esc.hold_ms`: Esc held this long closes the app in front.
+    pub esc_hold_ms: u64,
     /// `gh0st.dark.wifi_off`: Wi-Fi goes off this long into the dark.
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
@@ -462,6 +464,13 @@ pub fn lock_after_label(secs: i64) -> String {
         s if s < 0 => "By hand".into(),
         0 => "At once".into(),
         s => format!("{} min", s / 60),
+    }
+}
+
+pub fn esc_hold_label(ms: u64) -> String {
+    match ms % 1000 {
+        0 => format!("{} s", ms / 1000),
+        r => format!("{}.{} s", ms / 1000, r / 100),
     }
 }
 
@@ -1567,6 +1576,12 @@ fn system(s: &State) -> Vec<Item> {
             Act::Set(Setting::LockAfter),
         ),
         Item::new(
+            "timer",
+            "Hold Esc to close",
+            Value::Choice(esc_hold_label(s.esc_hold_ms)),
+            Act::Set(Setting::EscHold),
+        ),
+        Item::new(
             "download",
             "Updates",
             Value::TextChevron(updates_value(&s.updates)),
@@ -2643,6 +2658,8 @@ mod tests {
             find("Lock after").unwrap().value,
             Value::Choice("5 min".into())
         );
+        assert_eq!(esc_hold_label(1500), "1.5 s");
+        assert_eq!(esc_hold_label(3000), "3 s");
         assert_eq!(lock_after_label(0), "At once");
         assert_eq!(dark_wifi_label(None), "Never");
         assert_eq!(dark_wifi_label(Some(300)), "After 5 min");

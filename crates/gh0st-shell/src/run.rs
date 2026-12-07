@@ -360,6 +360,8 @@ struct Shell {
     lock_password: bool,
     /// `gh0st.lock.after`, or None for only by hand.
     lock_after_ms: Option<u64>,
+    /// Esc held this long closes the app in front.
+    esc_hold_ms: u64,
     /// Apps on link version 3 were told `lock 1`: at the lock screen, or
     /// once a dark outlasted Lock after.
     apps_locked: bool,
@@ -657,7 +659,7 @@ impl Shell {
             back: Back::Home,
             pending: None,
             held: Vec::new(),
-            esc: EscHold::default(),
+            esc: EscHold::new(config.esc_hold_ms()),
             esc_down: false,
             mouse_held: 0,
             mouse_back: false,
@@ -690,6 +692,7 @@ impl Shell {
             wake_to: None,
             lock_password: config.lock_password(),
             lock_after_ms: config.lock_after_ms(),
+            esc_hold_ms: config.esc_hold_ms(),
             apps_locked: false,
             account: None,
             probing: false,
@@ -1945,6 +1948,7 @@ impl Shell {
         self.dark_ms = self.config.dark_ms();
         self.lock_password = self.config.lock_password();
         self.lock_after_ms = self.config.lock_after_ms();
+        self.esc_hold_ms = self.config.esc_hold_ms();
         self.dark_wifi_ms = self.config.dark_wifi_ms();
         self.set_animations();
         self.rebake();
@@ -5834,7 +5838,7 @@ impl Shell {
             takes_keys: false,
             keyboard,
         });
-        self.esc = EscHold::default();
+        self.esc = EscHold::new(self.esc_hold_ms);
         self.toast = None;
     }
 
@@ -6019,7 +6023,7 @@ impl Shell {
             self.input.flush_readers();
         }
         child::cont(pgid);
-        self.esc = EscHold::default();
+        self.esc = EscHold::new(self.esc_hold_ms);
         self.esc_down = false;
         self.mouse_held = 0;
         self.toast = None;
@@ -6033,7 +6037,7 @@ impl Shell {
         self.enter_armed = false;
         self.esc_armed = false;
         self.home_armed = false;
-        self.esc = EscHold::default();
+        self.esc = EscHold::new(self.esc_hold_ms);
         self.mouse_held = 0;
         // A Tab let go over an app never reached home's hold: left set, it
         // would lock as soon as the shell is in front.

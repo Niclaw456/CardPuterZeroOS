@@ -422,6 +422,7 @@ pub(crate) enum Request {
         path: PathBuf,
     },
     Sound(gh0st_core::sound::Sound),
+    Menu,
     ShowKeys,
     Ask(u32, Dialog),
 }
@@ -1026,6 +1027,12 @@ impl Cx<'_> {
     /// Opens Help: every key of this page, as Fn+H does.
     pub fn show_keys(&mut self) {
         self.s.requests.push(Request::ShowKeys);
+    }
+
+    /// Opens the app menu, as a tapped Esc does on a page whose
+    /// `esc_menu` is true. For a page that gives Esc to something else.
+    pub fn open_menu(&mut self) {
+        self.s.requests.push(Request::Menu);
     }
 
     /// True stops frames: something else draws on the panel, or a program

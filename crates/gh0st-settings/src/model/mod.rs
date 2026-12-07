@@ -113,6 +113,8 @@ pub enum Setting {
     LockPassword,
     /// How long dark before the lock asks for it.
     LockAfter,
+    /// How long Esc is held to close the app in front.
+    EscHold,
     /// How long dark before Wi-Fi goes off.
     DarkWifi,
     /// The built-in Ethernet chip may suspend.

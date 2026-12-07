@@ -547,6 +547,7 @@ impl Runtime {
                     | Request::Ask(..)
                     | Request::Pick { .. }
                     | Request::ShowKeys
+                    | Request::Menu
                     | Request::Back
                     | Request::Done => continue,
                     _ => {}
@@ -755,6 +756,7 @@ impl Runtime {
                     self.overlay = Overlay::Help(self.help(owner, None));
                     self.dirty = true;
                 }
+                Request::Menu => self.open_menu(owner),
             }
         }
         self.retheme();
