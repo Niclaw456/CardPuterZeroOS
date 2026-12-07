@@ -20,6 +20,10 @@ sudo rm -f /etc/systemd/user/APPLaunch.service.d/gh0st.conf \
 sudo systemctl daemon-reload
 
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+for o in /usr/share/APPLaunch/applications/*.desktop.gh0st-orig; do
+    [ -e "$o" ] || continue
+    sudo mv -f "$o" "${o%.gh0st-orig}"
+done
 systemctl --user daemon-reload
 systemctl --user reload dbus.service 2>/dev/null || true
 systemctl --user try-restart pipewire-pulse.socket wireplumber.service || true

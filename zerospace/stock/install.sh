@@ -53,6 +53,16 @@ sudo install -d -m 755 -o root -g root /etc/gh0st
 sudo install -m 644 -o root -g root "$tmp" /etc/gh0st/unsandboxed
 rm -f "$tmp"
 
+echo "== Keeping CardTerm working inside Gh0st's terminal"
+# CardTerm refuses to start inside another terminal unless told to.
+for d in /usr/share/APPLaunch/applications/*.desktop; do
+    [ -e "$d" ] || continue
+    grep -q '^Exec=[^ ]*cardterm\( \|$\)' "$d" || continue
+    grep -q -- '--force' "$d" && continue
+    [ -e "$d.gh0st-orig" ] || sudo cp -p "$d" "$d.gh0st-orig"
+    sudo sed -i 's|^\(Exec=[^ ]*cardterm\)\( .*\)\?$|\1 --force\2|' "$d"
+done
+
 echo "== Boot splash and launcher swap"
 sudo install -D -m 644 systemd/APPLaunch-gh0st.conf /etc/systemd/user/APPLaunch.service.d/gh0st.conf
 sudo install -D -m 644 systemd/fb_load-gh0st.conf /etc/systemd/system/fb_load.service.d/gh0st.conf
