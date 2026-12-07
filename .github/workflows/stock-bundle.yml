@@ -1,0 +1,78 @@
+# ZeroSpace: Gh0st's shell and apps as a bundle for the official M5 system
+# (zerospace/stock). The device downloads it from the "stock-test" release
+# and runs install.sh. Native arm64 runner, so the musl build is native.
+name: stock-bundle
+
+on:
+  push:
+    branches: [zerospace]
+    paths: [zerospace/stock/**, .github/workflows/stock-bundle.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stock-bundle
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: stock-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: stock-${{ runner.os }}-
+      - name: Build
+        run: >
+          cargo build --release --target aarch64-unknown-linux-musl
+          -p gh0st -p gh0st-settings -p gh0st-term -p gh0st-update -p gh0st-store
+          -p gh0st-keyring -p gh0st-files -p gh0st-text -p gh0st-keyboard
+      - name: Pack
+        run: |
+          set -eu
+          b=zerospace-stock-test
+          out=target/aarch64-unknown-linux-musl/release
+          rm -rf "$b" && mkdir -p "$b"/{bin,applications,palettes,systemd,polkit}
+          for n in gh0st gh0st-settings gh0st-term gh0st-update gh0st-store \
+                   gh0st-keyring gh0st-files gh0st-text gh0st-keyboard; do
+            cp "$out/$n" "$b/bin/"
+          done
+          cp packaging/applications/{keyring,keyboard,files,text,store,settings,terminal,update}.desktop "$b/applications/"
+          cp packaging/palettes/*.palette "$b/palettes/"
+          cp -r packaging/systemd/update packaging/systemd/store packaging/systemd/deb packaging/systemd/keyring "$b/"
+          cp packaging/systemd/APPLaunch.service.d/gh0st.conf "$b/systemd/APPLaunch-gh0st.conf"
+          cp packaging/systemd/fb_load.service.d/gh0st.conf "$b/systemd/fb_load-gh0st.conf"
+          cp "packaging/systemd/user@1000.service.d/gh0st.conf" "$b/systemd/user1000-gh0st.conf"
+          cp packaging/polkit/50-gh0st.rules packaging/polkit/org.gh0st.policy "$b/polkit/"
+          src=os/packages/gh0st-base/root/usr
+          for f in share/dbus-1/session.d/gh0st.conf \
+                   share/wireplumber/wireplumber.conf.d/50-gh0st-streams.conf \
+                   share/wireplumber/wireplumber.conf.d/50-gh0st-bluetooth.conf \
+                   share/wireplumber/wireplumber.conf.d/50-gh0st-nomic.conf \
+                   share/wireplumber/scripts/gh0st-nomic.lua \
+                   share/pipewire/pipewire-pulse.conf.d/50-gh0st-nomic.conf \
+                   lib/systemd/user/pipewire-pulse.socket.d/gh0st.conf; do
+            install -D -m 644 "$src/$f" "$b/base/usr/$f"
+          done
+          install -m 755 zerospace/stock/install.sh zerospace/stock/rollback.sh "$b/"
+          git rev-parse --short HEAD > "$b/VERSION"
+          tar czf "$b.tar.gz" "$b"
+          sha256sum "$b.tar.gz" > "$b.tar.gz.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete stock-test --yes --cleanup-tag || true
+          gh release create stock-test zerospace-stock-test.tar.gz zerospace-stock-test.tar.gz.sha256 \
+            --prerelease --target "$GITHUB_SHA" --title "ZeroSpace stock test" \
+            --notes "Gh0st shell and apps for the official M5 system. On the device: tar xzf, then ./install.sh. Undo: ./rollback.sh."
