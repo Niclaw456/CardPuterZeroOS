@@ -64,7 +64,7 @@ jobs:
                    lib/systemd/user/pipewire-pulse.socket.d/gh0st.conf; do
             install -D -m 644 "$src/$f" "$b/base/usr/$f"
           done
-          install -m 755 zerospace/stock/install.sh zerospace/stock/rollback.sh "$b/"
+          install -m 755 zerospace/stock/install.sh zerospace/stock/rollback.sh zerospace/stock/trim.sh "$b/"
           git rev-parse --short HEAD > "$b/VERSION"
           tar czf "$b.tar.gz" "$b"
           sha256sum "$b.tar.gz" > "$b.tar.gz.sha256"
