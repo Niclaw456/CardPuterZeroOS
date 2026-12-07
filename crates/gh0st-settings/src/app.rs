@@ -151,6 +151,8 @@ enum NetJob {
     Forget(String),
     /// Where sound can play.
     Outputs,
+    /// The mic's boost and level (`MIC_QUERY`).
+    Mic,
     /// The default sink set: the volume is the new one's.
     SetOutput,
     /// `timedatectl show` and whether SSH runs.
@@ -625,6 +627,26 @@ impl Settings {
                 self.run(cx, NetJob::Ignore, &["wpctl", "set-volume", SINK, &arg]);
                 cx.settings().set_int(key::VOLUME, v as i64);
                 self.state.volume = Some(v);
+            }
+            Setting::MicBoost => {
+                let db = (self.state.mic_boost.unwrap_or(0) + d.signum() * 3).clamp(0, 36);
+                let set =
+                    format!("{MIC} sset 'ADCL PGA' -- {db}dB && {MIC} sset 'ADCR PGA' -- {db}dB");
+                self.run(cx, NetJob::Ignore, &["sh", "-c", &set]);
+                // Kept for the next boot; the helper needs no password for it.
+                self.run(cx, NetJob::Ignore, &["pkexec", HELPER, "alsa-store"]);
+                self.state.mic_boost = Some(db);
+            }
+            Setting::MicLevel => {
+                let v =
+                    (self.state.mic_level.unwrap_or(100) as i32 + d.signum() * 10).clamp(0, 150);
+                let arg = format!("{v}%");
+                self.run(
+                    cx,
+                    NetJob::Ignore,
+                    &["wpctl", "set-volume", MIC_SOURCE, &arg],
+                );
+                self.state.mic_level = Some(v as u8);
             }
             Setting::Output => {
                 let all = &self.state.outputs;
@@ -1818,6 +1840,7 @@ impl Settings {
 
     fn query_volume(&mut self, cx: &mut Cx) {
         self.run(cx, NetJob::Volume, &["wpctl", "get-volume", SINK]);
+        self.run(cx, NetJob::Mic, &["sh", "-c", MIC_QUERY]);
         self.run(cx, NetJob::Outputs, &["sh", "-c", output::QUERY]);
     }
 
@@ -2620,6 +2643,10 @@ impl Settings {
                     .and_then(|v| v.parse().ok());
             }
             NetJob::Outputs if ok => (st.outputs, st.output) = output::parse(&out),
+            NetJob::Mic => {
+                st.mic_boost = parse_boost(&out);
+                st.mic_level = parse_volume(&out).map(|(v, _)| v);
+            }
             NetJob::Volume => {
                 if let Some((v, muted)) = parse_volume(&out) {
                     st.volume = Some(v);
@@ -3220,6 +3247,21 @@ fn password_failure(out: &str) -> String {
 
 /// `wpctl get-volume`: "Volume: 0.40" or "Volume: 0.65 [MUTED]". A
 /// warning may come first (rtkit, on stderr, which jobs read too).
+/// The ES8389, M5's sound chip, as amixer names it.
+const MIC: &str = "amixer -c ES8389Audio";
+const MIC_SOURCE: &str = "@DEFAULT_AUDIO_SOURCE@";
+/// The left gain (both sides move together), then the source volume.
+const MIC_QUERY: &str = "amixer -c ES8389Audio sget 'ADCL PGA' 2>/dev/null; \
+                         wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null";
+
+/// amixer's "[12.00dB]", as whole dB. None when the chip isn't there.
+fn parse_boost(s: &str) -> Option<i32> {
+    let i = s.find("dB]")?;
+    let start = s[..i].rfind('[')? + 1;
+    let db: f32 = s[start..i].parse().ok()?;
+    Some(db.round() as i32)
+}
+
 fn parse_volume(s: &str) -> Option<(u8, bool)> {
     let line = s.lines().find_map(|l| l.trim().strip_prefix("Volume:"))?;
     let v: f32 = line.split_whitespace().next()?.parse().ok()?;
@@ -3408,6 +3450,13 @@ mod tests {
 
     #[test]
     fn wpctl_volume_reads_as_percent_and_mute() {
+        let amixer = "Simple mixer control 'ADCL PGA',0\n  Front Left: Capture 4 [33%] [12.00dB]\n";
+        assert_eq!(parse_boost(amixer), Some(12));
+        assert_eq!(parse_boost(""), None);
+        assert_eq!(
+            parse_volume(&format!("{amixer}Volume: 0.80\n")),
+            Some((80, false))
+        );
         assert_eq!(parse_volume("Volume: 0.40\n"), Some((40, false)));
         assert_eq!(parse_volume("Volume: 0.65 [MUTED]\n"), Some((65, true)));
         assert_eq!(parse_volume("nope"), None);

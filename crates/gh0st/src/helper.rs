@@ -35,6 +35,7 @@
 //!     gh0st-helper update-auto on|off            password
 //!     gh0st-helper update-channel stable|edge    password
 //!     gh0st-helper apt-clean
+//!     gh0st-helper alsa-store
 //!     gh0st-helper store-refresh
 //!     gh0st-helper store-install [--mirror auto|github|china] PKG[=VER]...   password
 //!     gh0st-helper store-remove PKG              password
@@ -180,6 +181,8 @@ pub enum Verb {
     /// True for edge.
     UpdateChannel(bool),
     AptClean,
+    /// Keep the sound chip's levels, the mic boost, across a reboot.
+    AlsaStore,
     /// The Store's engine (docs/store.md): the helper checks the job
     /// against the engine's catalog, writes it, and starts the unit.
     StoreRefresh,
@@ -261,6 +264,8 @@ impl Verb {
             | Verb::UpdateCheck
             | Verb::UpdateStop
             | Verb::AptClean
+            // Saves levels the user can already change; restores nothing.
+            | Verb::AlsaStore
             | Verb::StoreRefresh => false,
         }
     }
@@ -349,6 +354,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["update-channel", "stable"] => Verb::UpdateChannel(false),
         ["update-channel", "edge"] => Verb::UpdateChannel(true),
         ["apt-clean"] => Verb::AptClean,
+        ["alsa-store"] => Verb::AlsaStore,
         ["store-refresh"] => Verb::StoreRefresh,
         ["store-remove", p] if store::is_package(p) => Verb::StoreRemove(p.to_string()),
         ["app-remove", s] if unsandboxed::is_stem(s) => Verb::AppRemove(s.to_string()),
@@ -1313,6 +1319,7 @@ fn act(v: Verb) -> Result<(), String> {
             ])
         }
         Verb::AptClean => run(&["apt-get", "clean"]),
+        Verb::AlsaStore => run(&["alsactl", "store"]),
         Verb::StoreRefresh => store_job(Job::Refresh, Mirror::Auto),
         Verb::StoreInstall(m, pkgs) => {
             listed(&pkgs)?;

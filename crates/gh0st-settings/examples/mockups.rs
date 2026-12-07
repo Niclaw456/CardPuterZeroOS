@@ -114,6 +114,8 @@ fn sample_state() -> State {
         brightness: Some(80),
         dark_secs: 30,
         volume: Some(60),
+        mic_boost: Some(12),
+        mic_level: Some(100),
         muted: false,
         outputs: vec![
             model::output::Output {

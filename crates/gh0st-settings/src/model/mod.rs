@@ -72,6 +72,10 @@ pub enum Setting {
     DarkTime,
     Volume,
     Mute,
+    /// The mic chip's gain, 0 to 36 dB.
+    MicBoost,
+    /// The default source's volume.
+    MicLevel,
     /// Where sound plays.
     Output,
     Layout,

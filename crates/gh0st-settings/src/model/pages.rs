@@ -297,6 +297,10 @@ pub struct State {
     pub dark_secs: i64,
     pub volume: Option<u8>,
     pub muted: bool,
+    /// The built-in mic's gain in dB; None without the ES8389.
+    pub mic_boost: Option<i32>,
+    /// The default source's volume, in percent.
+    pub mic_level: Option<u8>,
     /// Where sound can play, and the name of where it plays now.
     pub outputs: Vec<super::output::Output>,
     pub output: String,
@@ -542,33 +546,53 @@ pub fn build(id: &PageId, s: &State) -> Page {
         ),
         PageId::Sound => (
             "Sound",
-            Body::List(vec![
-                Item::new(
-                    "music",
-                    "Output",
-                    Value::Choice(
-                        s.outputs
-                            .iter()
-                            .find(|o| o.name == s.output)
-                            .map_or("Speaker", |o| o.label.as_str())
-                            .into(),
+            Body::List(
+                vec![
+                    Item::new(
+                        "music",
+                        "Output",
+                        Value::Choice(
+                            s.outputs
+                                .iter()
+                                .find(|o| o.name == s.output)
+                                .map_or("Speaker", |o| o.label.as_str())
+                                .into(),
+                        ),
+                        Act::Set(Setting::Output),
                     ),
-                    Act::Set(Setting::Output),
-                ),
-                Item::new(
-                    "volume-2",
-                    "Volume",
-                    Value::Level(s.volume.unwrap_or(0)),
-                    Act::Set(Setting::Volume),
-                ),
-                Item::new("", "Mute", Value::Toggle(s.muted), Act::Set(Setting::Mute)),
-                Item::new(
+                    Item::new(
+                        "volume-2",
+                        "Volume",
+                        Value::Level(s.volume.unwrap_or(0)),
+                        Act::Set(Setting::Volume),
+                    ),
+                    Item::new("", "Mute", Value::Toggle(s.muted), Act::Set(Setting::Mute)),
+                ]
+                .into_iter()
+                .chain(s.mic_boost.map(|db| {
+                    Item::new(
+                        "mic",
+                        "Mic boost",
+                        Value::Choice(format!("{db} dB")),
+                        Act::Set(Setting::MicBoost),
+                    )
+                }))
+                .chain(s.mic_level.map(|v| {
+                    Item::new(
+                        "",
+                        "Mic level",
+                        Value::Level(v),
+                        Act::Set(Setting::MicLevel),
+                    )
+                }))
+                .chain([Item::new(
                     "bell",
                     "System sounds",
                     Value::Toggle(s.sounds),
                     Act::Set(Setting::Sounds),
-                ),
-            ]),
+                )])
+                .collect(),
+            ),
             vec![],
         ),
         PageId::Appearance => (
@@ -2504,11 +2528,18 @@ mod tests {
             folder.act,
             Act::Open(PageId::AppFolder("zsynth.desktop".into()))
         );
-        let labels = |s: &State| {
+        let every = |s: &State| {
             let p = build(&id, s);
             (0..p.len())
                 .map(|i| p.item(i).unwrap().label.clone())
                 .collect::<Vec<_>>()
+        };
+        // Uninstall comes last, under the sandbox rows; not for ours.
+        assert_eq!(every(&s).last().map(String::as_str), Some("Uninstall"));
+        let labels = |s: &State| {
+            let mut l = every(s);
+            l.retain(|x| x != "Uninstall");
+            l
         };
         let all = labels(&s);
         assert!(
@@ -2533,6 +2564,7 @@ mod tests {
         // Ours take keys from the shell: no switch.
         s.apps[0].ours = true;
         assert!(labels(&s).ends_with(&["Microphone", "Input methods"].map(String::from)));
+        assert!(!every(&s).contains(&"Uninstall".to_string()));
         s.apps[0].ours = false;
         s.apps[0].input_methods = false;
         s.apps[0].isolation.sandbox = false;
