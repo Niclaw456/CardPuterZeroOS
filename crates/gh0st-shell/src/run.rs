@@ -362,6 +362,8 @@ struct Shell {
     lock_after_ms: Option<u64>,
     /// Esc held this long closes the app in front.
     esc_hold_ms: u64,
+    /// `gh0st.keyring.ask_at_start`.
+    keyring_ask: bool,
     /// Apps on link version 3 were told `lock 1`: at the lock screen, or
     /// once a dark outlasted Lock after.
     apps_locked: bool,
@@ -693,6 +695,7 @@ impl Shell {
             lock_password: config.lock_password(),
             lock_after_ms: config.lock_after_ms(),
             esc_hold_ms: config.esc_hold_ms(),
+            keyring_ask: config.keyring_ask(),
             apps_locked: false,
             account: None,
             probing: false,
@@ -1143,6 +1146,7 @@ impl Shell {
     /// `passwd -S` answers after it.
     fn maybe_ask_open(&mut self) {
         if self.unlock_sent
+            || !self.keyring_ask
             || self.keyring_open
             || self.open_asked
             || !self.services.running(Which::Keyring)
@@ -1949,6 +1953,7 @@ impl Shell {
         self.lock_password = self.config.lock_password();
         self.lock_after_ms = self.config.lock_after_ms();
         self.esc_hold_ms = self.config.esc_hold_ms();
+        self.keyring_ask = self.config.keyring_ask();
         self.dark_wifi_ms = self.config.dark_wifi_ms();
         self.set_animations();
         self.rebake();

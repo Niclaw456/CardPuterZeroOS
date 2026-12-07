@@ -115,6 +115,8 @@ pub enum Setting {
     LockAfter,
     /// How long Esc is held to close the app in front.
     EscHold,
+    /// Ask for the keyring after boot when the lock has no password.
+    KeyringAsk,
     /// How long dark before Wi-Fi goes off.
     DarkWifi,
     /// The built-in Ethernet chip may suspend.

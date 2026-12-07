@@ -6,7 +6,7 @@ name: stock-bundle
 on:
   push:
     branches: [zerospace]
-    paths: [zerospace/stock/**, .github/workflows/stock-bundle.yml]
+    paths: [zerospace/stock/**, crates/**, packaging/**, .github/workflows/stock-bundle.yml]
   workflow_dispatch:
 
 permissions:

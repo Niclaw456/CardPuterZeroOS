@@ -355,6 +355,8 @@ pub struct State {
     pub lock_after: i64,
     /// `gh0st.esc.hold_ms`: Esc held this long closes the app in front.
     pub esc_hold_ms: u64,
+    /// `gh0st.keyring.ask_at_start`.
+    pub keyring_ask: bool,
     /// `gh0st.dark.wifi_off`: Wi-Fi goes off this long into the dark.
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
@@ -1582,6 +1584,12 @@ fn system(s: &State) -> Vec<Item> {
             Act::Set(Setting::EscHold),
         ),
         Item::new(
+            "key-round",
+            "Ask for keyring at start",
+            Value::Toggle(s.keyring_ask),
+            Act::Set(Setting::KeyringAsk),
+        ),
+        Item::new(
             "download",
             "Updates",
             Value::TextChevron(updates_value(&s.updates)),
@@ -2659,6 +2667,7 @@ mod tests {
             Value::Choice("5 min".into())
         );
         assert_eq!(esc_hold_label(1500), "1.5 s");
+        assert_eq!(esc_hold_label(500), "0.5 s");
         assert_eq!(esc_hold_label(3000), "3 s");
         assert_eq!(lock_after_label(0), "At once");
         assert_eq!(dark_wifi_label(None), "Never");

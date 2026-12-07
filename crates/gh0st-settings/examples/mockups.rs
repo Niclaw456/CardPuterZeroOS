@@ -268,6 +268,7 @@ fn sample_state() -> State {
         lock_password: true,
         lock_after: 300,
         esc_hold_ms: 3000,
+        keyring_ask: true,
         dark_wifi: None,
         usb_power: Some(true),
         drive_automount: true,

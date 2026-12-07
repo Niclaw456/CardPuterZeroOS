@@ -143,6 +143,9 @@ pub mod key {
     pub const DARK_WIFI_OFF: &str = "gh0st.dark.wifi_off";
     /// Milliseconds Esc is held before the app in front closes.
     pub const ESC_HOLD: &str = "gh0st.esc.hold_ms";
+    /// With the lock password off, ask for the keyring after boot. Off:
+    /// it opens when an app first needs a password.
+    pub const KEYRING_ASK: &str = "gh0st.keyring.ask_at_start";
     /// The terminal home opens. Set by hand; none is the built-in one.
     pub const TERMINAL: &str = "gh0st.terminal";
     /// Where the Store downloads apps from: auto, github or china.
@@ -334,6 +337,10 @@ impl Config {
     pub fn lock_after_ms(&self) -> Option<u64> {
         let s = self.lock_after_secs();
         (s >= 0).then(|| secs_ms(s))
+    }
+
+    pub fn keyring_ask(&self) -> bool {
+        self.get_bool(key::KEYRING_ASK).unwrap_or(true)
     }
 
     /// How long Esc is held to close an app: one of `esc::HOLD_CHOICES`.

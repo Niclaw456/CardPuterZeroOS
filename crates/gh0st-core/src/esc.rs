@@ -8,7 +8,9 @@
 pub const SHOW_MS: u64 = 500;
 pub const TERMINATE_MS: u64 = 3000;
 /// The hold times Settings offers.
-pub const HOLD_CHOICES: [u64; 3] = [1500, 2000, 3000];
+pub const HOLD_CHOICES: [u64; 5] = [500, 1000, 1500, 2000, 3000];
+/// The shortest hold: a tap stays shorter than this.
+pub const HOLD_MIN_MS: u64 = 500;
 pub const KILL_GRACE_MS: u64 = 3000;
 /// How long the strip stays after an app says Esc reached its first page.
 pub const HINT_MS: u64 = 2000;
@@ -56,7 +58,7 @@ impl EscHold {
     /// Held this long, the app gets SIGTERM. Kept above the strip's start.
     pub fn new(hold_ms: u64) -> EscHold {
         EscHold {
-            hold_ms: hold_ms.clamp(SHOW_MS + FRAME_MS, TERMINATE_MS),
+            hold_ms: hold_ms.clamp(HOLD_MIN_MS, TERMINATE_MS),
             pressed_at: None,
             hint_until: None,
             terminated_at: None,
@@ -64,6 +66,12 @@ impl EscHold {
             up_since_kill: false,
             at: 0,
         }
+    }
+
+    /// The strip shows from here, halfway at the latest, so a short hold
+    /// still shows it before the close.
+    fn show_ms(&self) -> u64 {
+        SHOW_MS.min(self.hold_ms / 2)
     }
 
     pub fn update(&mut self, now: u64, esc_down: bool) -> Decision {
@@ -86,7 +94,7 @@ impl EscHold {
         }
         if !esc_down {
             // Let go once the strip showed for the hold: it goes at once.
-            if self.pressed_at.is_some_and(|p| now >= p + SHOW_MS) {
+            if self.pressed_at.is_some_and(|p| now >= p + self.show_ms()) {
                 self.hint_until = None;
             }
             self.pressed_at = None;
@@ -120,7 +128,7 @@ impl EscHold {
         }
         let hinted = self.hint_until.is_some_and(|t| now < t);
         match self.pressed_at {
-            Some(p) if hinted || now >= p + SHOW_MS => {
+            Some(p) if hinted || now >= p + self.show_ms() => {
                 let held = now.saturating_sub(p).min(self.hold_ms);
                 Phase::Holding((held * 1000 / self.hold_ms) as u16)
             }
@@ -139,10 +147,10 @@ impl EscHold {
             return self.hint_until;
         };
         let end = p + self.hold_ms;
-        if self.hint_until.is_some() || self.at >= p + SHOW_MS {
+        if self.hint_until.is_some() || self.at >= p + self.show_ms() {
             Some((self.at + FRAME_MS).min(end))
         } else {
-            Some(p + SHOW_MS)
+            Some(p + self.show_ms())
         }
     }
 }
@@ -260,7 +268,17 @@ mod tests {
 
     #[test]
     fn a_hold_is_kept_in_range() {
-        assert_eq!(EscHold::new(0).hold_ms, SHOW_MS + FRAME_MS);
+        assert_eq!(EscHold::new(0).hold_ms, HOLD_MIN_MS);
         assert_eq!(EscHold::new(99_999).hold_ms, TERMINATE_MS);
+    }
+
+    #[test]
+    fn a_half_second_hold_shows_its_strip_first() {
+        let mut e = EscHold::new(500);
+        e.update(0, true);
+        assert_eq!(e.next_at(), Some(250));
+        e.update(250, true);
+        assert_eq!(e.phase(250), Phase::Holding(500));
+        assert!(e.update(500, true).terminate);
     }
 }

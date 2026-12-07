@@ -467,6 +467,7 @@ impl Settings {
         s.lock_password = config.lock_password();
         s.lock_after = config.lock_after_secs();
         s.esc_hold_ms = config.esc_hold_ms();
+        s.keyring_ask = config.keyring_ask();
         s.dark_wifi = config.dark_wifi_secs();
         s.hotspot.on = gh0st_core::status::hotspot();
         let (y, mon, d, h, min) = rt::local_ymdhm();
@@ -809,6 +810,10 @@ impl Settings {
                     .unwrap_or(all.len() - 1);
                 let next = all[cycle(i, d, all.len())];
                 cx.settings().set_int(key::ESC_HOLD, next as i64);
+            }
+            Setting::KeyringAsk => {
+                cx.settings()
+                    .set_bool(key::KEYRING_ASK, !self.state.keyring_ask);
             }
             _ => self.apply_system(s, d, cx),
         }
