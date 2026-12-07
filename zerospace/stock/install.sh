@@ -63,6 +63,28 @@ for d in /usr/share/APPLaunch/applications/*.desktop; do
     sudo sed -i 's|^\(Exec=[^ ]*cardterm\)\( .*\)\?$|\1 --force\2|' "$d"
 done
 
+echo "== Terminal shows the real screen size, as stock does"
+# Magnify (80x24 panned) makes terminal apps look different. Fit does not.
+python3 - <<'PY'
+import json, os, shutil
+p = os.path.expanduser("~/.config/cardputerzero/config.json")
+os.makedirs(os.path.dirname(p), exist_ok=True)
+try:
+    d = json.load(open(p))
+except FileNotFoundError:
+    d = {}
+except ValueError:
+    raise SystemExit("config.json is not valid JSON, left alone")
+if os.path.exists(p):
+    shutil.copy2(p, p + ".gh0st-orig")
+d.pop("gh0st.term.mode", None)
+g = d.setdefault("gh0st", {})
+if not isinstance(g, dict):
+    raise SystemExit("config.json has an odd gh0st key, left alone")
+g.setdefault("term", {})["mode"] = "fit"
+json.dump(d, open(p, "w"), indent=2)
+PY
+
 echo "== Boot splash and launcher swap"
 sudo install -D -m 644 systemd/APPLaunch-gh0st.conf /etc/systemd/user/APPLaunch.service.d/gh0st.conf
 sudo install -D -m 644 systemd/fb_load-gh0st.conf /etc/systemd/system/fb_load.service.d/gh0st.conf
