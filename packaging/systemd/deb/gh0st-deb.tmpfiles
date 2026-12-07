@@ -1,0 +1,5 @@
+# deb-install's files (zerospace/docs/DEB_INSTALL.md). Apps read the log and
+# the exit code in the first folder. The deb itself waits in the second.
+d /run/gh0st-deb 0755 root root -
+d /var/cache/gh0st 0755 root root -
+d /var/cache/gh0st/deb 0755 root root -

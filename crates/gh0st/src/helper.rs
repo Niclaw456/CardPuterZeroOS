@@ -42,6 +42,7 @@
 //!     gh0st-helper user-create NAME              setup only, the new password
 //!     gh0st-helper setup-finish                  setup only
 //!     gh0st-helper files-worker                  password, never in setup
+//!     gh0st-helper deb-install [--update] PATH   password, never in setup
 //!     gh0st-helper drive mount NAME | drive eject DISK | drive tidy
 //!
 //! `usb-hid hold` builds the Keyboard app's USB gadget, sends `node NAME
@@ -66,6 +67,11 @@
 //! The worker serves local files only and acts as the user in the user's
 //! own folders (docs/files.md).
 //!
+//! `deb-install` installs a .deb the user points at, as root: it is as
+//! strong as `sudo apt install`, so the password is its only guard. The
+//! helper copies the file, checks it and starts `gh0st-deb.service`
+//! (`deb.rs`, `zerospace/docs/DEB_INSTALL.md`).
+//!
 //! The `drive` verbs mount, eject and tidy USB drives (`drive.rs`).
 //!
 //! A password verb reads the user's password as one line on stdin (see
@@ -78,6 +84,7 @@
 //! pkexec's.
 
 use crate::auth::{self, Auth};
+use crate::deb;
 use gh0st_core::drives;
 use gh0st_core::hotspot::{self, Profile, Security};
 use gh0st_core::rfkill::{self, Radio};
@@ -148,6 +155,9 @@ pub enum Verb {
     AppKeyboard,
     /// Files' root worker: exec'd, with the caller's socket on fd 3.
     FilesWorker,
+    /// A .deb of the user's, installed by `gh0st-deb.service`; true to run
+    /// `apt update` first.
+    DebInstall(String, bool),
     VerifyPassword,
     /// Classic Bluetooth (BR/EDR) on or off; LE stays on.
     BtClassic(bool),
@@ -218,6 +228,8 @@ impl Verb {
             | Verb::StoreRemove(_)
             | Verb::StoreUpgrade(_)
             | Verb::FilesWorker
+            // As strong as sudo: a package runs scripts as root.
+            | Verb::DebInstall(..)
             | Verb::VerifyPassword => true,
             // The hotspot carries the trust NetworkManager's polkit grant
             // already gives the device user.
@@ -308,6 +320,10 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["usb-hid", "hold"] => Verb::UsbHid,
         ["app-keyboard"] => Verb::AppKeyboard,
         ["files-worker"] => Verb::FilesWorker,
+        ["deb-install", path] if deb::valid_path(path) => Verb::DebInstall(path.to_string(), false),
+        ["deb-install", "--update", path] if deb::valid_path(path) => {
+            Verb::DebInstall(path.to_string(), true)
+        }
         ["drive", "mount", n] if drives::is_name(n) => Verb::DriveMount(n.to_string()),
         ["drive", "eject", n] if drives::is_name(n) => Verb::DriveEject(n.to_string()),
         ["drive", "tidy"] => Verb::DriveTidy,
@@ -941,6 +957,14 @@ fn exec_files_worker(caller: u32) -> String {
     err.to_string()
 }
 
+/// The device user who ran pkexec: never root.
+fn caller_uid() -> Option<u32> {
+    std::env::var("PKEXEC_UID")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&u| u != 0)
+}
+
 /// True for root while setup's marker exists. The helper checks this itself:
 /// pkexec would let the device user run it too.
 fn in_setup() -> bool {
@@ -954,7 +978,7 @@ fn in_setup() -> bool {
 }
 
 /// A user from the password database: uid, gid and home.
-fn passwd(name: &str) -> Option<(u32, u32, PathBuf)> {
+pub(crate) fn passwd(name: &str) -> Option<(u32, u32, PathBuf)> {
     let c = CString::new(name).ok()?;
     // SAFETY: getpwnam returns NULL or static storage, read at once; the
     // helper is single-threaded.
@@ -1294,6 +1318,15 @@ fn act(v: Verb) -> Result<(), String> {
             store_job(Job::Remove(p), Mirror::Auto)
         }
         Verb::StoreUpgrade(m) => store_job(Job::Upgrade, m),
+        Verb::DebInstall(path, update) => {
+            if in_setup() {
+                return Err("not during setup".into());
+            }
+            let caller =
+                caller_uid().ok_or("deb-install is for the device user, through pkexec")?;
+            let name = auth::user_name(caller).ok_or("no such user")?;
+            deb::intake(caller, &name, &path, update)
+        }
         Verb::DriveMount(_) | Verb::DriveEject(_) | Verb::DriveTidy => {
             Err("drive verbs run from main".into())
         }
@@ -1384,7 +1417,7 @@ pub fn main(args: &[String]) -> i32 {
              update-stop | update-auto on|off | update-channel stable|edge | apt-clean | \
              store-refresh | store-install [--mirror auto|github|china] PKG... | \
              store-remove PKG | store-upgrade [--mirror auto|github|china] | \
-             user-create NAME | setup-finish | files-worker | \
+             user-create NAME | setup-finish | files-worker | deb-install [--update] PATH | \
              drive mount NAME | drive eject DISK | drive tidy"
         );
         return 2;
@@ -1451,6 +1484,35 @@ mod tests {
         assert_eq!(parse(&args("bt-classic off")), Some(Verb::BtClassic(false)));
         assert!(!Verb::BtClassic(true).gated());
         assert_eq!(parse(&args("bt-classic")), None);
+    }
+
+    #[test]
+    fn deb_install_takes_a_full_deb_path_and_the_password() {
+        assert_eq!(
+            parse(&args("deb-install /home/nico/app_1.0_arm64.deb")),
+            Some(Verb::DebInstall(
+                "/home/nico/app_1.0_arm64.deb".into(),
+                false
+            ))
+        );
+        assert_eq!(
+            parse(&args("deb-install --update /media/usb/app.deb")),
+            Some(Verb::DebInstall("/media/usb/app.deb".into(), true))
+        );
+        assert!(Verb::DebInstall("/a.deb".into(), false).gated());
+        assert!(!Verb::DebInstall("/a.deb".into(), true).setup_only());
+        for bad in [
+            "deb-install",
+            "deb-install app.deb",
+            "deb-install /home/nico/app.txt",
+            "deb-install --update",
+            "deb-install --force /home/nico/app.deb",
+            "deb-install /a.deb /b.deb",
+            "deb-install --update --update /a.deb",
+            "deb-install /home/nico/app.deb --update",
+        ] {
+            assert_eq!(parse(&args(bad)), None, "{bad}");
+        }
     }
 
     #[test]

@@ -43,6 +43,10 @@ install -D -m 755 "$up/90-gh0st-update" "$dest/usr/lib/NetworkManager/dispatcher
 st=$pk/systemd/store
 install -m 644 -t "$dest/usr/lib/systemd/system" "$st/gh0st-store.service"
 install -D -m 644 "$st/gh0st-store.tmpfiles" "$dest/usr/lib/tmpfiles.d/gh0st-store.conf"
+# deb-install's engine (zerospace/docs/DEB_INSTALL.md).
+db=$pk/systemd/deb
+install -m 644 -t "$dest/usr/lib/systemd/system" "$db/gh0st-deb.service"
+install -D -m 644 "$db/gh0st-deb.tmpfiles" "$dest/usr/lib/tmpfiles.d/gh0st-deb.conf"
 # The boot splash in the panel's boot unit, and the shell's session after
 # it (docs/panel-driver.md, Boot).
 install -D -m 644 "$pk/systemd/fb_load.service.d/gh0st.conf" \

@@ -1,0 +1,16 @@
+# Installs the .deb that gh0st-helper deb-install staged (zerospace/docs/
+# DEB_INSTALL.md). Its own unit, so a package that restarts the shell or
+# closes the app never cuts dpkg off. SIGTERM reaches only the engine.
+[Unit]
+Description=Install a .deb for an app
+After=network.target NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gh0st deb job
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+KillMode=mixed
+TimeoutStartSec=infinity
+TimeoutStopSec=30min

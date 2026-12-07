@@ -115,6 +115,7 @@ scp -q "$root/packaging/polkit/50-gh0st.rules" "$root/packaging/polkit/org.gh0st
 # Installed, not enabled: the daily check is Settings' to turn on.
 scp -q -r "$root/packaging/systemd/update" "$host:/tmp/gh0st-update-units"
 scp -q -r "$root/packaging/systemd/store" "$host:/tmp/gh0st-store-units"
+scp -q -r "$root/packaging/systemd/deb" "$host:/tmp/gh0st-deb-units"
 scp -q "$root/packaging/systemd/keyring/gh0st-keyring.tmpfiles" "$host:/tmp/"
 scp -q -r "$root/packaging/palettes" "$host:/tmp/gh0st-palettes"
 # A paused app's null sink must never take a new stream (gh0st audio).
@@ -179,8 +180,11 @@ remote 'set -e
     cd /tmp/gh0st-store-units
     sudo install -m 644 -t /usr/lib/systemd/system gh0st-store.service
     sudo install -D -m 644 gh0st-store.tmpfiles /usr/lib/tmpfiles.d/gh0st-store.conf
+    cd /tmp/gh0st-deb-units
+    sudo install -m 644 -t /usr/lib/systemd/system gh0st-deb.service
+    sudo install -D -m 644 gh0st-deb.tmpfiles /usr/lib/tmpfiles.d/gh0st-deb.conf
     cd /
-    sudo systemd-tmpfiles --create gh0st-update.conf gh0st-store.conf
+    sudo systemd-tmpfiles --create gh0st-update.conf gh0st-store.conf gh0st-deb.conf
     sudo install -m 644 /tmp/gh0st.conf /etc/systemd/user/APPLaunch.service.d/gh0st.conf
     sudo install -D -m 644 /tmp/fb_load-gh0st.conf /etc/systemd/system/fb_load.service.d/gh0st.conf
     sudo install -D -m 644 /tmp/user1000-gh0st.conf /etc/systemd/system/user@1000.service.d/gh0st.conf
@@ -191,7 +195,7 @@ remote 'set -e
     sudo systemctl daemon-reload
     rm -rf /tmp/gh0st /tmp/gh0st-settings /tmp/gh0st-term /tmp/gh0st-update /tmp/gh0st-store \
         /tmp/gh0st-keyring /tmp/gh0st-files /tmp/keyring.desktop /tmp/files.desktop \
-        /tmp/gh0st-store-units /tmp/gh0st-palettes /tmp/store.desktop \
+        /tmp/gh0st-store-units /tmp/gh0st-deb-units /tmp/gh0st-palettes /tmp/store.desktop \
         /tmp/settings.desktop /tmp/terminal.desktop /tmp/update.desktop /tmp/gh0st-update-units \
         /tmp/gh0st.conf /tmp/fb_load-gh0st.conf /tmp/user1000-gh0st.conf /tmp/50-gh0st.rules /tmp/org.gh0st.policy \
         /tmp/50-gh0st-streams.conf /tmp/50-gh0st-bluetooth.conf /tmp/gh0st-session.conf /tmp/gh0st-nomic.lua \
