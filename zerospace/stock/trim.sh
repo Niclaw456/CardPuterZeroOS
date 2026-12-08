@@ -6,6 +6,7 @@
 set -eu
 
 drop=/etc/systemd/system/lightdm.service.d/gh0st-hdmi.conf
+cfg=/boot/firmware/config.txt
 rj_desktop=/usr/share/APPLaunch/applications/raspyjack.desktop
 rj_run=/usr/share/APPLaunch/apps/raspyjack/run-raspyjack.sh
 rj_wrap=/usr/local/bin/raspyjack-ondemand
@@ -32,6 +33,12 @@ CONF
     echo "== Plymouth off (Gh0st draws the boot screen)"
     sudo systemctl mask plymouth-start.service plymouth-quit-wait.service \
         plymouth-quit.service plymouth-read-write.service 2>/dev/null || true
+    if [ -f "$cfg" ] && grep -q "^splash_screen=\|^gpu_mem=128" "$cfg"; then
+        echo "== No M5 logo from the firmware; 64 MB more RAM (gpu_mem 64, as Gh0st)"
+        [ -e "$cfg.before-gh0st" ] || sudo cp -p "$cfg" "$cfg.before-gh0st"
+        sudo sed -i -e 's/^splash_screen=/#splash_screen=/' -e 's/^gpu_mem=128/gpu_mem=64/' "$cfg"
+        grep -q "^disable_splash=" "$cfg" || sudo sed -i '/^gpu_mem=/a disable_splash=1\nboot_delay=0' "$cfg"
+    fi
     echo "== accounts-daemon and upower start only when asked; adb off"
     sudo systemctl disable $lazy 2>/dev/null || true
     if systemctl is-enabled adbd.service >/dev/null 2>&1; then
@@ -77,6 +84,7 @@ undo)
     sudo systemctl enable NetworkManager-wait-online.service 2>/dev/null || true
     sudo systemctl unmask plymouth-start.service plymouth-quit-wait.service \
         plymouth-quit.service plymouth-read-write.service 2>/dev/null || true
+    [ -e "$cfg.before-gh0st" ] && sudo mv -f "$cfg.before-gh0st" "$cfg"
     sudo systemctl enable $lazy 2>/dev/null || true
     if [ -e /etc/gh0st-adbd-was-on ]; then
         sudo systemctl enable adbd.service
