@@ -4,6 +4,8 @@
 //!
 //!     gh0st-helper logs off|ram|persistent       password
 //!     gh0st-helper ssh on|off                    password
+//!     gh0st-helper ssh-keys on|off               password
+//!     gh0st-helper tailscale on|off              password
 //!     gh0st-helper gpu-mem 16|32|64|96|128|192|256   password, restart
 //!     gh0st-helper regdom XX                     password, restart
 //!     gh0st-helper cpu balanced|power-saver|performance   password
@@ -135,6 +137,10 @@ const EPOCH_MAX: i64 = 4_102_444_800;
 pub enum Verb {
     Logs(&'static str),
     Ssh(bool),
+    /// SSH takes keys only: no passwords (`remote.rs`).
+    SshKeys(bool),
+    /// Tailscale up or down (`remote.rs`).
+    Tailscale(bool),
     GpuMem(u32),
     Regdom(String),
     Cpu(CpuMode),
@@ -209,6 +215,8 @@ impl Verb {
         match self {
             Verb::Logs(_)
             | Verb::Ssh(_)
+            | Verb::SshKeys(_)
+            | Verb::Tailscale(_)
             | Verb::GpuMem(_)
             | Verb::Regdom(_)
             | Verb::Cpu(_)
@@ -306,6 +314,8 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["logs", "ram"] => Verb::Logs("ram"),
         ["logs", "persistent"] => Verb::Logs("persistent"),
         ["ssh", s] => Verb::Ssh(on(s)?),
+        ["ssh-keys", s] => Verb::SshKeys(on(s)?),
+        ["tailscale", s] => Verb::Tailscale(on(s)?),
         ["gpu-mem", n] => Verb::GpuMem(*sysconf::GPU_MEMS.iter().find(|m| m.to_string() == *n)?),
         ["regdom", cc] if cc.len() == 2 && cc.bytes().all(|b| b.is_ascii_uppercase()) => {
             Verb::Regdom(cc.to_string())
@@ -988,6 +998,31 @@ fn in_setup() -> bool {
     euid == 0 && root && Path::new(SETUP_MARKER).exists()
 }
 
+/// The name and home of the user who ran pkexec.
+fn caller_pw() -> Option<(String, PathBuf)> {
+    let uid = caller_uid()?;
+    // SAFETY: getpwuid returns NULL or static storage, read at once.
+    unsafe {
+        let pw = libc::getpwuid(uid);
+        if pw.is_null() {
+            return None;
+        }
+        let name = std::ffi::CStr::from_ptr((*pw).pw_name)
+            .to_string_lossy()
+            .into_owned();
+        let home = std::ffi::CStr::from_ptr((*pw).pw_dir).to_string_lossy();
+        Some((name, PathBuf::from(home.as_ref())))
+    }
+}
+
+fn caller_name() -> Option<String> {
+    caller_pw().map(|p| p.0)
+}
+
+fn caller_home() -> Option<PathBuf> {
+    caller_pw().map(|p| p.1)
+}
+
 /// A user from the password database: uid, gid and home.
 pub(crate) fn passwd(name: &str) -> Option<(u32, u32, PathBuf)> {
     let c = CString::new(name).ok()?;
@@ -1177,6 +1212,8 @@ fn act(v: Verb) -> Result<(), String> {
                 unlinked
             }
         }
+        Verb::SshKeys(on) => crate::remote::ssh_keys(on, caller_home().as_deref()),
+        Verb::Tailscale(on) => crate::remote::tailscale(on, caller_name().as_deref()),
         Verb::GpuMem(mb) => write_boot(&sysconf::boot_dir().join(sysconf::CONFIG), |t| {
             sysconf::set_gpu_mem(t, mb)
         }),
@@ -1635,6 +1672,8 @@ mod tests {
     fn only_the_fixed_verbs_get_through() {
         assert_eq!(parse(&args("logs ram")), Some(Verb::Logs("ram")));
         assert_eq!(parse(&args("ssh off")), Some(Verb::Ssh(false)));
+        assert_eq!(parse(&args("ssh-keys on")), Some(Verb::SshKeys(true)));
+        assert_eq!(parse(&args("tailscale off")), Some(Verb::Tailscale(false)));
         assert_eq!(
             parse(&args("rfkill bluetooth on")),
             Some(Verb::Rfkill(Radio::Bluetooth, true))

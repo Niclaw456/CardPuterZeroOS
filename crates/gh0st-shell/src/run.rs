@@ -466,6 +466,8 @@ struct Shell {
     home_menu: Option<HomeMenu>,
     /// Home's selected tile moves with the arrows, from the menu's Move.
     moving: bool,
+    /// The switcher opens from Alt+Tab: it starts on the next app.
+    alt_tab: bool,
     /// Every notice shown, newest first: posted and not dismissed.
     notices: Vec<Notice>,
     /// Ids and times already seen, so only a new post toasts.
@@ -744,6 +746,7 @@ impl Shell {
             esc_armed: false,
             home_menu: None,
             moving: false,
+            alt_tab: false,
             notices: Vec::new(),
             notices_known: Vec::new(),
             dismissed: Dismissed::load(&notify::dismissed_path()),
@@ -4391,6 +4394,12 @@ impl Shell {
             self.pending = Some(Pending::Pause);
             return;
         }
+        // Alt+Tab, as in Grid Home: the switcher, on the app before this one.
+        if k.alt && k.is(code::TAB) && k.state == State::Press {
+            self.alt_tab = true;
+            self.pending = Some(Pending::Pause);
+            return;
+        }
         self.global_key(k);
     }
 
@@ -5935,6 +5944,9 @@ impl Shell {
                 self.take_screen();
                 let at = self.card_of(&id);
                 self.open_switcher(Back::App(id), at);
+                if std::mem::take(&mut self.alt_tab) {
+                    self.switcher.move_by(1, now);
+                }
             }
             Err(Some(name)) => self.toast(format!("{name} can't be paused")),
             Err(None) => {}

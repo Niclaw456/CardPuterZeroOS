@@ -67,6 +67,8 @@ pub struct Network {
 /// A saved connection's settings.
 #[derive(Clone, Debug, Default)]
 pub struct Conn {
+    /// Joined first when several saved networks are in range.
+    pub first: bool,
     pub name: String,
     pub wifi: bool,
     pub autoconnect: bool,
@@ -291,6 +293,56 @@ impl std::fmt::Debug for Hotspot {
 }
 
 /// What the pages show. `None` means not known yet: a helper is still out.
+/// What `tailscale status` says. Not installed: `installed` is false.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tailscale {
+    pub installed: bool,
+    /// Running, NeedsLogin, Stopped, Starting, NoState.
+    pub state: String,
+    pub ip: String,
+    pub name: String,
+    /// The link that logs this device in, while one waits.
+    pub login: String,
+}
+
+impl Tailscale {
+    pub fn label(&self) -> String {
+        if !self.installed {
+            return "Not installed".into();
+        }
+        match self.state.as_str() {
+            "Running" if !self.ip.is_empty() => self.ip.clone(),
+            "Running" => "On".into(),
+            "NeedsLogin" | "NeedsMachineAuth" => "Log in".into(),
+            "Starting" => "Starting".into(),
+            _ => "Off".into(),
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "Running" | "Starting" | "NeedsLogin" | "NeedsMachineAuth"
+        )
+    }
+
+    /// Lines of `key=value` from the settings query (`TS_QUERY` in app.rs).
+    pub fn parse(out: &str) -> Tailscale {
+        let mut t = Tailscale::default();
+        for line in out.lines() {
+            match line.split_once('=') {
+                Some(("inst", v)) => t.installed = v == "yes",
+                Some(("state", v)) => t.state = v.to_string(),
+                Some(("ip", v)) => t.ip = v.to_string(),
+                Some(("dns", v)) => t.name = v.trim_end_matches('.').to_string(),
+                Some(("url", v)) => t.login = v.to_string(),
+                _ => {}
+            }
+        }
+        t
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub brightness: Option<u8>,
@@ -350,6 +402,9 @@ pub struct State {
     pub zones: Vec<String>,
     pub network_time: bool,
     pub ssh: bool,
+    /// SSH takes keys only (our sshd drop-in is there).
+    pub ssh_keys: bool,
+    pub tailscale: Tailscale,
     pub logs: Logs,
     /// NetworkManager's privacy settings, read from its config files.
     pub nm: NmPrivacy,
@@ -775,6 +830,8 @@ pub fn build(id: &PageId, s: &State) -> Page {
         PageId::NetInfo => ("Network details", Body::Info(net_info(s)), vec![]),
         PageId::Hotspot => ("Hotspot", Body::List(hotspot(s)), vec![("U", "reload")]),
         PageId::HotspotQr => ("Join the hotspot", hotspot_qr(s), vec![]),
+        PageId::Tailscale => ("Tailscale", Body::List(tailscale(s)), vec![("U", "reload")]),
+        PageId::TailscaleLogin => ("Log in to Tailscale", tailscale_login(s), vec![]),
         PageId::Conn(name) => ("Connection", Body::List(conn(s, name)), vec![]),
         PageId::WifiQr(_) => ("Share Wi-Fi", wifi_qr(s), vec![]),
         PageId::Bluetooth => (
@@ -940,6 +997,8 @@ fn root(s: &State) -> Vec<Item> {
         link("settings", "System", String::new(), PageId::System),
         link("shield", "Privacy", s.logs.label().into(), PageId::Privacy),
         link("info", "About", String::new(), PageId::About),
+        // Last, so the rows above keep their places.
+        link("globe", "Tailscale", s.tailscale.label(), PageId::Tailscale),
     ]
 }
 
@@ -1050,6 +1109,60 @@ fn hotspot(s: &State) -> Vec<Item> {
         out.push(Item::new("user", "Devices", Value::Text(n), Act::None));
     }
     out
+}
+
+fn tailscale(s: &State) -> Vec<Item> {
+    let t = &s.tailscale;
+    if !t.installed {
+        return vec![Item::new(
+            "info",
+            "Install it from the Store or tailscale.com",
+            Value::None,
+            Act::None,
+        )];
+    }
+    let mut out = vec![Item::new(
+        "globe",
+        "Tailscale",
+        Value::Toggle(t.on()),
+        Act::Set(Setting::Tailscale),
+    )];
+    if !t.login.is_empty() {
+        out.push(Item::new(
+            "qr-code",
+            "Log in with your phone",
+            Value::Chevron,
+            Act::Open(PageId::TailscaleLogin),
+        ));
+    }
+    if !t.ip.is_empty() {
+        out.push(Item::new(
+            "network",
+            "Address",
+            Value::Text(t.ip.clone()),
+            Act::None,
+        ));
+    }
+    if !t.name.is_empty() {
+        out.push(Item::new(
+            "tag",
+            "Name",
+            Value::Text(t.name.clone()),
+            Act::None,
+        ));
+    }
+    out
+}
+
+fn tailscale_login(s: &State) -> Body {
+    let t = &s.tailscale;
+    if t.login.is_empty() {
+        return Body::List(vec![]);
+    }
+    Body::Qr {
+        text: t.login.clone(),
+        lines: vec![("Scan to log in".into(), t.login.clone())],
+    }
 }
 
 fn hotspot_qr(s: &State) -> Body {
@@ -1281,6 +1394,12 @@ fn conn(s: &State, name: &str) -> Vec<Item> {
             "Connect on its own",
             Value::Toggle(c.autoconnect),
             Act::Set(Setting::ConnAuto),
+        ),
+        Item::new(
+            "star",
+            "Join first",
+            Value::Toggle(c.first),
+            Act::Set(Setting::ConnFirst),
         ),
         Item::new(
             "network",
@@ -1583,6 +1702,12 @@ fn system(s: &State) -> Vec<Item> {
             "SSH",
             Value::Toggle(s.ssh),
             Act::Set(Setting::Ssh),
+        ),
+        Item::new(
+            "key-round",
+            "SSH keys only",
+            Value::Toggle(s.ssh_keys),
+            Act::Set(Setting::SshKeys),
         ),
         Item::new(
             "clock",
@@ -2078,7 +2203,7 @@ mod tests {
     #[test]
     fn root_links_every_page_and_shows_the_network() {
         let p = build(&PageId::Root, &state());
-        assert_eq!(p.len(), 13);
+        assert_eq!(p.len(), 14);
         assert_eq!(
             p.item(0).unwrap().value,
             Value::TextChevron("HomeNet".into())
@@ -2706,6 +2831,17 @@ mod tests {
             find("Lock after").unwrap().value,
             Value::Choice("5 min".into())
         );
+        let t = Tailscale::parse(
+            "inst=yes\nstate=Running\nurl=\ndns=zero.tail1.ts.net.\nip=100.64.0.7\n",
+        );
+        assert_eq!(
+            (t.label(), t.on(), t.name.as_str()),
+            ("100.64.0.7".to_string(), true, "zero.tail1.ts.net")
+        );
+        let t =
+            Tailscale::parse("inst=yes\nstate=NeedsLogin\nurl=https://login.tailscale.com/a/x\n");
+        assert_eq!((t.label(), t.on()), ("Log in".to_string(), true));
+        assert_eq!(Tailscale::parse("inst=no\n").label(), "Not installed");
         assert_eq!(esc_hold_label(1500), "1.5 s");
         assert_eq!(esc_hold_label(500), "0.5 s");
         assert_eq!(esc_hold_label(3000), "3 s");

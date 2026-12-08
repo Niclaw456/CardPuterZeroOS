@@ -55,6 +55,10 @@ pub enum PageId {
     Hotspot,
     /// The hotspot's QR code, name and password, for joining it.
     HotspotQr,
+    /// Tailscale: on or off, the address, logging in.
+    Tailscale,
+    /// The QR code of Tailscale's login link.
+    TailscaleLogin,
     /// Pictures in ~/Pictures, to make one the wallpaper.
     Pictures,
     /// Which app opens each kind of file.
@@ -104,9 +108,15 @@ pub enum Setting {
     Bluetooth,
     NetworkTime,
     ConnAuto,
+    /// Joined before other saved networks in range.
+    ConnFirst,
     ConnMethod,
     ConnMac,
     Ssh,
+    /// SSH takes keys only.
+    SshKeys,
+    /// Tailscale up or down.
+    Tailscale,
     SendHostname,
     Ip6Privacy,
     /// What was copied stays through the lock.

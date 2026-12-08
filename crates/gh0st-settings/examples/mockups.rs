@@ -168,6 +168,7 @@ fn sample_state() -> State {
             name: "HomeNet".into(),
             wifi: true,
             autoconnect: true,
+            first: true,
             manual: false,
             address: String::new(),
             gateway: String::new(),
@@ -260,6 +261,8 @@ fn sample_state() -> State {
         .to_vec(),
         network_time: true,
         ssh: false,
+        ssh_keys: false,
+        tailscale: Default::default(),
         logs: Logs::Off,
         nm: sysconf::NmPrivacy {
             send_hostname: false,

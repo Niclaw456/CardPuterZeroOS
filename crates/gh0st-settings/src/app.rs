@@ -6,6 +6,7 @@
 use crate::bluez::{Ask as BtAsk, Bluez, Event as BtEvent, Op};
 use crate::model::pages::{
     self, APP_ICONS, AppRow, DARK_TIMES, DARK_WIFI, LOCK_AFTERS, Logs, State as PageState,
+    Tailscale,
 };
 use crate::model::{
     self, Act, Body, Choice, Command, ConnField, Dialog, Page as View, PageId, Place, Setting,
@@ -192,6 +193,8 @@ enum NetJob {
     Volume,
     /// The hotspot's name, password and security, from nmcli.
     HotspotQuery,
+    /// `TS_QUERY`: Tailscale's state.
+    Tailscale,
     /// `iw dev wlan0 station dump`: who has joined the hotspot.
     Stations,
     /// The crop of a picture to the wallpaper.
@@ -539,6 +542,9 @@ impl Settings {
         }
         if matches!(id, PageId::Hotspot | PageId::HotspotQr) {
             self.query_hotspot(cx);
+        }
+        if matches!(id, PageId::Tailscale | PageId::TailscaleLogin) {
+            self.run(cx, NetJob::Tailscale, &["sh", "-c", TS_QUERY]);
         }
         if matches!(id, PageId::NetInfo | PageId::SavedWifi) {
             self.query_net(cx, false);
@@ -985,6 +991,17 @@ impl Settings {
                 };
                 self.run(cx, NetJob::TimeSet(None), &["timedatectl", "set-ntp", arg]);
             }
+            Setting::ConnFirst => {
+                if let Some(c) = self.open_conn() {
+                    let v = if c.first {
+                        "0".to_string()
+                    } else {
+                        net::FIRST_PRIORITY.to_string()
+                    };
+                    self.modify(cx, &c, &[("connection.autoconnect-priority", &v)], false);
+                    self.update_conn(|c| c.first = !c.first);
+                }
+            }
             Setting::ConnAuto => {
                 if let Some(c) = self.open_conn() {
                     let v = if c.autoconnect { "no" } else { "yes" };
@@ -1062,6 +1079,22 @@ impl Settings {
                     ("on", "SSH on")
                 };
                 self.helper(cx, &["ssh", arg], done);
+            }
+            Setting::SshKeys => {
+                let (arg, done) = if self.state.ssh_keys {
+                    ("off", "SSH takes passwords again")
+                } else {
+                    ("on", "SSH takes keys only")
+                };
+                self.helper(cx, &["ssh-keys", arg], done);
+            }
+            Setting::Tailscale => {
+                let (arg, done) = if self.state.tailscale.on() {
+                    ("off", "Tailscale off")
+                } else {
+                    ("on", "Tailscale on")
+                };
+                self.helper(cx, &["tailscale", arg], done);
             }
             Setting::SendHostname => {
                 let (arg, done) = match self.state.nm.send_hostname {
@@ -1774,6 +1807,10 @@ impl Settings {
                 }
                 known
             }
+            PageId::Tailscale if k == Key::Char('u') => {
+                self.run(cx, NetJob::Tailscale, &["sh", "-c", TS_QUERY]);
+                true
+            }
             PageId::Hotspot if k == Key::Char('u') => {
                 self.query_hotspot(cx);
                 true
@@ -1834,6 +1871,7 @@ impl Settings {
 
     fn query_sys(&mut self, cx: &mut Cx) {
         let script = "timedatectl show -p Timezone -p NTP; echo SSH=$(systemctl is-active ssh); \
+                      echo KEYS=$(test -e /etc/ssh/sshd_config.d/10-gh0st-keys-only.conf && echo yes); \
                       echo UPDATES=$(systemctl is-enabled gh0st-update-daily.timer 2>/dev/null)";
         self.run(cx, NetJob::SysQuery, &["sh", "-c", script]);
     }
@@ -2452,6 +2490,11 @@ impl Settings {
                         let arg_on = call.args.get(1).map(String::as_str) == Some("on");
                         match call.args.first().map(String::as_str) {
                             Some("ssh") => self.state.ssh = arg_on,
+                            Some("ssh-keys") => self.state.ssh_keys = arg_on,
+                            // Its state, address and any login link, fresh.
+                            Some("tailscale") => {
+                                self.run(cx, NetJob::Tailscale, &["sh", "-c", TS_QUERY]);
+                            }
                             Some("update-auto") => self.state.update_daily = Some(arg_on),
                             Some("update-channel") => {
                                 self.state.updates.channel = call.args[1].clone();
@@ -2614,6 +2657,7 @@ impl Settings {
                 st.hotspot.psk = psk;
                 st.hotspot.security = security;
             }
+            NetJob::Tailscale => st.tailscale = Tailscale::parse(&out),
             NetJob::Stations if ok => st.hotspot.clients = Some(hotspot::stations(&out)),
             NetJob::Join { .. } => st.wifi_busy = None,
             NetJob::SysQuery => {
@@ -2622,6 +2666,7 @@ impl Settings {
                         Some(("Timezone", z)) => st.zone = z.to_string(),
                         Some(("NTP", v)) => st.network_time = v == "yes",
                         Some(("SSH", v)) => st.ssh = v == "active",
+                        Some(("KEYS", v)) => st.ssh_keys = v == "yes",
                         // No timer at all (a stock image): treat as off.
                         Some(("UPDATES", v)) => st.update_daily = Some(v == "enabled"),
                         _ => {}
@@ -3247,6 +3292,13 @@ fn password_failure(out: &str) -> String {
 
 /// `wpctl get-volume`: "Volume: 0.40" or "Volume: 0.65 [MUTED]". A
 /// warning may come first (rtkit, on stderr, which jobs read too).
+/// Tailscale's state as `key=value` lines (`Tailscale::parse`).
+const TS_QUERY: &str = r#"command -v tailscale >/dev/null 2>&1 || { echo inst=no; exit 0; }; echo inst=yes
+j=$(tailscale status --json 2>/dev/null)
+f(){ echo "$j" | grep -o "\"$1\": *\"[^\"]*\"" | head -1 | cut -d'"' -f4; }
+echo state=$(f BackendState); echo url=$(f AuthURL); echo dns=$(f DNSName)
+echo ip=$(tailscale ip -4 2>/dev/null | head -1)"#;
+
 /// The ES8389, M5's sound chip, as amixer names it.
 const MIC: &str = "amixer -c ES8389Audio";
 const MIC_SOURCE: &str = "@DEFAULT_AUDIO_SOURCE@";

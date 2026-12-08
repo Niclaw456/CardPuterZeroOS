@@ -4,6 +4,9 @@
 use super::pages::{Iface, Network};
 use gh0st_core::hotspot::{self, Security as ApSecurity};
 
+/// NetworkManager joins the highest priority first; 0 is its default.
+pub const FIRST_PRIORITY: i32 = 10;
+
 /// One line of terse output split into fields. A `:` inside a field comes
 /// escaped as `\:`, and a backslash as `\\`.
 pub fn fields(line: &str) -> Vec<String> {
@@ -158,6 +161,9 @@ pub fn parse_conn(out: &str) -> super::pages::Conn {
             "connection.id" => c.name = v,
             "connection.type" => c.wifi = v == "802-11-wireless",
             "connection.autoconnect" => c.autoconnect = v == "yes",
+            "connection.autoconnect-priority" => {
+                c.first = v.parse::<i32>().is_ok_and(|p| p >= FIRST_PRIORITY)
+            }
             "ipv4.method" => c.manual = v == "manual",
             "ipv4.addresses" => c.address = v,
             "ipv4.gateway" if v != "--" => c.gateway = v,
@@ -499,9 +505,9 @@ mod tests {
 
     #[test]
     fn a_connection_reads_its_settings() {
-        let out = "connection.id:Mostly Harmless\nconnection.type:802-11-wireless\nconnection.autoconnect:yes\n802-11-wireless.cloned-mac-address:stable\nipv4.method:manual\nipv4.dns:1.1.1.1,9.9.9.9\nipv4.addresses:192.168.0.50/24\nipv4.gateway:192.168.0.1\nGENERAL.STATE:activated\nIP4.ADDRESS[1]:192.168.0.50/24\n";
+        let out = "connection.id:Mostly Harmless\nconnection.type:802-11-wireless\nconnection.autoconnect:yes\nconnection.autoconnect-priority:10\n802-11-wireless.cloned-mac-address:stable\nipv4.method:manual\nipv4.dns:1.1.1.1,9.9.9.9\nipv4.addresses:192.168.0.50/24\nipv4.gateway:192.168.0.1\nGENERAL.STATE:activated\nIP4.ADDRESS[1]:192.168.0.50/24\n";
         let c = parse_conn(out);
-        assert!(c.wifi && c.autoconnect && c.manual && c.active);
+        assert!(c.wifi && c.autoconnect && c.first && c.manual && c.active);
         assert_eq!(c.address, "192.168.0.50/24");
         assert_eq!(c.dns, "1.1.1.1,9.9.9.9");
         assert_eq!(mac_label(&c.mac), "Stable");

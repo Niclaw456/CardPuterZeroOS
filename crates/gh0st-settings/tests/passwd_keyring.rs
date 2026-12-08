@@ -48,7 +48,7 @@ fn run(no_keyring: bool) -> Vec<String> {
         done: false,
     }));
     d.jobs(5000).wait(100);
-    for _ in 0..4 {
+    for _ in 0..5 {
         d.keys("down down\nup down");
     }
     d.keys("enter");
