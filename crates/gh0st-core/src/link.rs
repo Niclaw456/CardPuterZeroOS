@@ -35,7 +35,7 @@ pub const OFFERS_HOME: &str = "home";
 pub const OFFERS_KEYS: &str = "keys";
 
 /// The newest SDK major this shell knows. An app whose `.desktop` file
-/// says a newer one (`X-Gh0st-SDK`) needs a newer Gh0st OS, and doesn't
+/// says a newer one (`X-Gh0st-SDK`) needs a newer ZeroSpace OS, and doesn't
 /// open.
 pub const SDK: u32 = 1;
 
@@ -72,7 +72,7 @@ pub struct Speak {
 /// What the shell speaks to an app built on SDK `major`, the one place
 /// that maps the two, so an OS after SDK v2 can keep talking to a v1 app
 /// as v1 expects. None for a major this shell doesn't know yet: the app
-/// needs a newer Gh0st OS. No major is an app on the raw contract, which
+/// needs a newer ZeroSpace OS. No major is an app on the raw contract, which
 /// gets all of the newest link and picks from it by its own `hello`.
 pub fn for_sdk(major: Option<u32>) -> Option<Speak> {
     match major {

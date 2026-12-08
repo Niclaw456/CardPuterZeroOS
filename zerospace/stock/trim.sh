@@ -43,9 +43,9 @@ CONF
         sudo sed -i -e 's/^splash_screen=/#splash_screen=/' -e 's/^gpu_mem=128/gpu_mem=64/' "$cfg"
         grep -q "^disable_splash=" "$cfg" || sudo sed -i '/^gpu_mem=/a disable_splash=1\nboot_delay=0' "$cfg"
     fi
-    echo "== The home screen doesn't wait for the network (as Gh0st OS)"
+    echo "== The home screen doesn't wait for the network (as ZeroSpace OS)"
     {
-        echo "# systemd's unit without network.target, as Gh0st OS ships it: the"
+        echo "# systemd's unit without network.target, as ZeroSpace OS ships it: the"
         echo "# shell's session no longer waits about 8 s for NetworkManager."
         sed '/^After=/s/ network\.target//' /usr/lib/systemd/system/systemd-user-sessions.service
     } | sudo tee "$us" >/dev/null

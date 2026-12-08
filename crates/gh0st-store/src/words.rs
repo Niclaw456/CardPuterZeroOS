@@ -81,7 +81,7 @@ pub fn outcome(o: Outcome, op: &str, title: &str) -> String {
         Outcome::Stale => "The app list is out of date. Try again later".into(),
         Outcome::Clock => "The clock is behind: set it in Settings".into(),
         Outcome::Checksum => format!("{title} didn't match the list. Nothing changed"),
-        Outcome::Depends => format!("{title} needs a package Gh0st OS lacks"),
+        Outcome::Depends => format!("{title} needs a package ZeroSpace OS lacks"),
         Outcome::Locked => "Another install is running. Try again soon".into(),
         Outcome::Space => "Not enough space".into(),
         Outcome::Battery => "Battery low: charge to install".into(),

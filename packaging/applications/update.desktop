@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Updates
-Comment=Gh0st OS and every package
+Comment=ZeroSpace OS and every package
 Exec=/usr/bin/gh0st-update
 Icon=gh0st:refresh-cw
 Terminal=false

@@ -174,7 +174,7 @@ impl Drives {
                 app: APP.into(),
                 tag: tag(name),
                 title: "Can't read this drive".into(),
-                body: format!("Its format, {t}, isn't one Gh0st OS reads."),
+                body: format!("Its format, {t}, isn't one ZeroSpace OS reads."),
                 tone: Tone::Warning,
                 time: notify::now_secs(),
                 ..Notice::default()

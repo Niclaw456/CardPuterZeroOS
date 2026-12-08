@@ -5,7 +5,7 @@ use gh0st_core::update::{Group, Package, State, is_kernel_set};
 
 pub fn group_name(g: Group) -> &'static str {
     match g {
-        Group::Gh0st => "Gh0st OS",
+        Group::Gh0st => "ZeroSpace OS",
         Group::Security => "Security",
         Group::System => "System",
     }

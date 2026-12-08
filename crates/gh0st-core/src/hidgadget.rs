@@ -20,7 +20,7 @@ pub const HIDG_CLASS: &str = "/sys/class/hidg";
 /// use. Nothing here names the device or the person: the serial is fixed.
 const VENDOR: &str = "0x1d6b";
 const PRODUCT: &str = "0x0104";
-const MANUFACTURER: &str = "Gh0st";
+const MANUFACTURER: &str = "ZeroSpace";
 const PRODUCT_NAME: &str = "Gh0st Keyboard";
 const SERIAL: &str = "gh0st";
 

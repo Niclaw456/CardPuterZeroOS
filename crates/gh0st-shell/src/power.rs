@@ -29,7 +29,7 @@ pub fn bye(c: &mut Canvas, t: &Theme, restart: bool, ask_switch: bool) {
     let m = widgets::Message {
         icon: widgets::LOGO,
         tone: Some(gh0st_ui::theme::Tone::Info),
-        text: "Gh0st OS",
+        text: "ZeroSpace OS",
         note: if restart {
             "Restarting\u{2026}"
         } else if ask_switch {

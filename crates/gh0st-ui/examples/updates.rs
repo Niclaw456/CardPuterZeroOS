@@ -233,7 +233,7 @@ fn u_available_list(t: &Theme) -> Canvas {
             row(
                 "gh0st-components",
                 a,
-                "Gh0st OS",
+                "ZeroSpace OS",
                 Trailing::Tag("2", Tone::Info),
             ),
             "Gh0st 0.4.1 → 0.5.0, kernel 6.12.50",
@@ -448,7 +448,7 @@ fn u_list(t: &Theme) -> Canvas {
     let mut c = frame(t);
     widgets::status_bar(&mut c, t, &sub("list", "Packages", "Updates"));
     let mut y = 20;
-    widgets::section(&mut c, t, Rect::new(6, y, 300, 15), "Gh0st OS");
+    widgets::section(&mut c, t, Rect::new(6, y, 300, 15), "ZeroSpace OS");
     y += 15;
     let g = [
         (
@@ -506,13 +506,13 @@ fn u_detail(t: &Theme) -> Canvas {
         &mut c,
         t,
         Rect::new(15, b.y + 4, b.w - 30, 36),
-        "The Gh0st OS shell and Settings.",
+        "The ZeroSpace OS shell and Settings.",
         t.c.fg,
     );
     let rows = [
         ("Version", "0.4.1 → 0.5.0"),
         ("Download", "4.1 MB"),
-        ("From", "Gh0st OS stable"),
+        ("From", "ZeroSpace OS stable"),
         ("After", "Gh0st restarts"),
     ];
     for (i, (k, v)) in rows.iter().enumerate() {

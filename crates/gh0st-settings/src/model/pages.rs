@@ -1925,7 +1925,7 @@ fn swappiness_note(n: u32) -> &'static str {
     match n {
         10 => "Drops file cache first",
         60 => "Kernel default",
-        100 => "Gh0st OS default",
+        100 => "ZeroSpace OS default",
         150 => "Swaps apps sooner",
         200 => "Swaps apps first",
         _ => "",

@@ -453,7 +453,7 @@ fn an_app_on_a_newer_sdk_does_not_open_and_one_on_v1_does() {
         &shell,
         &[
             "Alpha needs SDK v2, this shell knows up to v1",
-            "toast Alpha needs a newer Gh0st OS",
+            "toast Alpha needs a newer ZeroSpace OS",
             "started Beta",
         ],
     );

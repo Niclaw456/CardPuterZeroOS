@@ -756,17 +756,17 @@ fn install_deb(
 }
 
 /// What a simulation must pass before the real run: it removes nothing,
-/// leaves Gh0st OS to Updates, and fits. Returns what the dependencies
+/// leaves ZeroSpace OS to Updates, and fits. Returns what the dependencies
 /// download.
 fn gates(sim: &str, a: &App) -> Result<u64, Failure> {
     // --no-remove refuses too, but the reason reads better from here.
     if let Some(other) = removes(sim).into_iter().next() {
         return Err((Outcome::Failed, format!("It would remove {other}")));
     }
-    // An app that needs a newer Gh0st OS waits for Updates, which installs
+    // An app that needs a newer ZeroSpace OS waits for Updates, which installs
     // the system as a whole.
     if upgrades_ours(sim) {
-        return Err((Outcome::Failed, "Update Gh0st OS first".into()));
+        return Err((Outcome::Failed, "Update ZeroSpace OS first".into()));
     }
     space_for(sim, a)
 }

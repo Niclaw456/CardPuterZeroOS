@@ -184,7 +184,7 @@ impl Notifications {
             }
             "GetServerInformation" => Message::reply(m)
                 .arg(Value::str("gh0st"))
-                .arg(Value::str("Gh0st OS"))
+                .arg(Value::str("ZeroSpace OS"))
                 .arg(Value::str(env!("CARGO_PKG_VERSION")))
                 .arg(Value::str("1.2")),
             _ => Message::error(m, err::UNKNOWN_METHOD, "no such method"),

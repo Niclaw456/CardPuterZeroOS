@@ -2,7 +2,7 @@
 //! them; the install the user starts removes them after the upgrade, and
 //! only the ones the check showed (docs/updates.md, Unused packages).
 
-/// Never unused, nor anything they need: Gh0st OS itself, and the kernel
+/// Never unused, nor anything they need: ZeroSpace OS itself, and the kernel
 /// set, since removing a kernel rewrites `/boot/firmware`.
 const KEEP: &[&str] = &["^gh0st", "^linux-image-", "^raspi-firmware$"];
 

@@ -413,7 +413,7 @@ fn list_unused(st: &mut State) {
         .collect();
 }
 
-/// `apt-get -s autoremove`, keeping Gh0st OS and the kernel set.
+/// `apt-get -s autoremove`, keeping ZeroSpace OS and the kernel set.
 fn simulate_autoremove() -> Vec<(String, String)> {
     let r = autoremove_sim().and_then(|found| {
         if keep_old_extras(&found) {

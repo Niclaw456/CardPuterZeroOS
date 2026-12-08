@@ -124,7 +124,7 @@ impl Page for Welcome {
         ui.notice(
             widgets::LOGO,
             Some(Tone::Info),
-            "Welcome to Gh0st OS",
+            "Welcome to ZeroSpace OS",
             "We know nothing about you.\nLet's keep it that way.",
             &[("Enter", "take the training")],
         );

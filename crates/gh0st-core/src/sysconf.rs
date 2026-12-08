@@ -306,7 +306,7 @@ const SWAP_MAX_FALLBACK: u32 = 1024;
 pub enum SwapBackend {
     /// Stock Raspberry Pi OS.
     RpiSwap,
-    /// Gh0st OS: zram-generator alone.
+    /// ZeroSpace OS: zram-generator alone.
     ZramGenerator,
 }
 

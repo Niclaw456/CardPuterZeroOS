@@ -5716,7 +5716,7 @@ impl Shell {
                 link::SDK
             );
             self.sound(Sound::Error);
-            self.toast(format!("{} needs a newer Gh0st OS", app.entry.name));
+            self.toast(format!("{} needs a newer ZeroSpace OS", app.entry.name));
             return;
         };
         self.power = None;

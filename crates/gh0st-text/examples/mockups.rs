@@ -37,7 +37,7 @@ fn decode(name: &str, mask: u16) -> Vec<u16> {
 }
 "#;
 
-const MARKDOWN: &str = "# Gh0st OS\n\nA lean OS for the **CardputerZero**. Read the \
+const MARKDOWN: &str = "# ZeroSpace OS\n\nA lean OS for the **CardputerZero**. Read the \
 [guide](docs/sdk.md) first.\n\n## Build\n\n```sh\ncargo build --release\n```\n\n- \
 Settings\n- The `terminal`\n- Files\n\n> Nothing here is measured yet.\n";
 

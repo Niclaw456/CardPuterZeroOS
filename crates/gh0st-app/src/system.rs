@@ -131,7 +131,7 @@ pub fn kernel() -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-/// Gh0st OS's version this app was built with, as `0.5.2`. Not the SDK's:
+/// ZeroSpace OS's version this app was built with, as `0.5.2`. Not the SDK's:
 /// that is [`SDK`](crate::SDK).
 pub fn version() -> &'static str {
     gh0st_core::VERSION
