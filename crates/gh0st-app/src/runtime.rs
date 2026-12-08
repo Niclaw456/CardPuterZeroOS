@@ -795,10 +795,12 @@ impl Runtime {
     }
 
     fn show_toast(&mut self, text: String, tone: Tone, now: u64) {
+        // A long one stays longer: about 1 s more for every 25 characters.
+        let extra = (text.chars().count() as u64).saturating_sub(30) * 40;
         self.toast = Some(Toast {
             text,
             tone,
-            until: now + TOAST_MS,
+            until: now + TOAST_MS + extra.min(3000),
         });
         self.dirty = true;
     }

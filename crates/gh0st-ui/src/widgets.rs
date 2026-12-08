@@ -1925,8 +1925,13 @@ pub fn toast(
     held: Option<u8>,
 ) -> Rect {
     let s = IconSize::Tiny as i32;
-    let w = (8 + s + 5 + t.f.small_bold.measure(text) + 10).min(t.m.width - 2 * t.m.margin);
-    let h = t.m.toast_h;
+    let f = t.f.small_bold;
+    let w = (8 + s + 5 + f.measure(text) + 10).min(t.m.width - 2 * t.m.margin);
+    // Too long for one line: two, so nothing that matters is cut.
+    let room = w - (8 + s + 5) - 8;
+    let lines = crate::text::wrap_max(f, text, room, 2);
+    let step = f.cap() + 6;
+    let h = t.m.toast_h + step * (lines.len().max(1) as i32 - 1);
     let r = Rect::new((t.m.width - w) / 2, bottom - h - 4, w, h);
     let col = t.c.tone(tone);
     lifted(c, t, r, t.m.radius_large);
@@ -1935,12 +1940,14 @@ pub fn toast(
         tone.icon(),
         IconSize::Tiny,
         r.x + 8,
-        r.y + (h - s) / 2,
+        r.y + (t.m.toast_h - s) / 2,
         col,
     );
     let tx = r.x + 8 + s + 5;
-    let tr = Rect::new(tx, r.y, r.right() - 8 - tx, h);
-    text_in(c, t.f.small_bold, tr, text, t.c.fg);
+    for (i, line) in lines.iter().enumerate() {
+        let tr = Rect::new(tx, r.y + step * i as i32, r.right() - 8 - tx, t.m.toast_h);
+        text_in(c, f, tr, line, t.c.fg);
+    }
     if let Some(pc) = held {
         let bar = Rect::new(r.x + 4, r.bottom() - 4, r.w - 8, 2);
         c.fill(bar, t.c.border);
