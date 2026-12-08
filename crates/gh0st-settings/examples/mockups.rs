@@ -262,6 +262,7 @@ fn sample_state() -> State {
         network_time: true,
         ssh: false,
         ssh_keys: false,
+        bt_first: None,
         tailscale: Default::default(),
         logs: Logs::Off,
         nm: sysconf::NmPrivacy {

@@ -472,6 +472,7 @@ impl Settings {
         s.lock_password = config.lock_password();
         s.lock_after = config.lock_after_secs();
         s.esc_hold_ms = config.esc_hold_ms();
+        s.bt_first = gh0st_core::apps::bt_first();
         s.keyring_ask = config.keyring_ask();
         s.dark_wifi = config.dark_wifi_secs();
         s.hotspot.on = gh0st_core::status::hotspot();
@@ -1843,6 +1844,32 @@ impl Settings {
             }
             PageId::Bluetooth if k == Key::Char('u') => {
                 self.run_command(Command::BtScan, cx);
+                true
+            }
+            PageId::Bluetooth if k == Key::Char('1') => {
+                if let Some((Act::Run(Command::Device(path)), _)) = self.selected_act() {
+                    let Some(d) = self.bt_device(&path) else {
+                        return true;
+                    };
+                    if !d.paired {
+                        cx.toast(&format!("Pair {} first", d.label()));
+                        return true;
+                    }
+                    let name = d.label().to_string();
+                    let file = gh0st_core::apps::bt_first_path();
+                    let saved = file
+                        .parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| gh0st_core::config::write_atomic(&file, path.as_bytes()));
+                    match saved {
+                        Ok(()) => {
+                            self.state.bt_first = Some(path);
+                            cx.toast(&format!("{name} connects first"));
+                            self.refresh(cx);
+                        }
+                        Err(e) => cx.toast(&format!("Couldn't save: {e}")),
+                    }
+                }
                 true
             }
             PageId::Bluetooth if k == Key::Backspace => {

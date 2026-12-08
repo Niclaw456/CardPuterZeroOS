@@ -3,7 +3,7 @@
 //! BlueZ reconnects a classic audio device only after a dropped link, never
 //! when Bluetooth turns on. So when the adapter powers on, or the session
 //! starts with it on, this connects every paired, trusted device that
-//! plays sound, as a phone does. It follows the adapter's Powered on the
+//! plays sound, as a phone does. The one Settings marks first goes first. It follows the adapter's Powered on the
 //! system bus and nothing else: no timer, and devices a scan finds never
 //! reach it.
 
@@ -165,6 +165,9 @@ impl Reconnect {
         if !adapter_on {
             return;
         }
+        // The marked one first, then the rest as BlueZ lists them.
+        let first = gh0st_core::apps::bt_first();
+        wanted.sort_by_key(|p| Some(p) != first.as_ref());
         for path in wanted {
             self.call(Message::call(BLUEZ, &path, DEVICE, "Connect"), Call::Quiet);
         }

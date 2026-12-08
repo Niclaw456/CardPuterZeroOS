@@ -105,6 +105,18 @@ impl Layout {
 
 /// Where the pins live, one per line: an app's `.desktop` file name, or
 /// `folder:<name>` for a home folder.
+/// The Bluetooth device that connects first when Bluetooth turns on, by
+/// BlueZ object path (Settings > Bluetooth, 1).
+pub fn bt_first_path() -> std::path::PathBuf {
+    pins_path().with_file_name("bt-first")
+}
+
+pub fn bt_first() -> Option<String> {
+    let s = std::fs::read_to_string(bt_first_path()).ok()?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
 pub fn pins_path() -> std::path::PathBuf {
     std::env::var_os("HOME")
         .map(std::path::PathBuf::from)

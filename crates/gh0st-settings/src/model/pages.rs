@@ -404,6 +404,8 @@ pub struct State {
     pub ssh: bool,
     /// SSH takes keys only (our sshd drop-in is there).
     pub ssh_keys: bool,
+    /// The device that connects first, by BlueZ path.
+    pub bt_first: Option<String>,
     pub tailscale: Tailscale,
     pub logs: Logs,
     /// NetworkManager's privacy settings, read from its config files.
@@ -556,6 +558,7 @@ pub fn wallpaper_label(v: &str) -> &'static str {
     match v {
         "aurora" => "Aurora",
         "contour" => "Contour",
+        "space" => "Space",
         "picture" => "Yours",
         _ => "Off",
     }
@@ -823,7 +826,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
         PageId::Wifi => (
             "Wi-Fi",
             Body::List(wifi(s)),
-            vec![("U", "scan"), ("Del", "forget")],
+            vec![("U", "scan"), ("1", "first"), ("Del", "forget")],
         ),
         PageId::Network => ("Network", Body::List(network(s)), vec![]),
         PageId::SavedWifi => ("Saved Wi-Fi", Body::List(saved_wifi(s)), vec![]),
@@ -1485,6 +1488,8 @@ fn bluetooth(s: &State) -> Vec<Item> {
             word
         } else if d.connected {
             "Connected"
+        } else if d.paired && s.bt_first.as_deref() == Some(d.path.as_str()) {
+            "Paired, first"
         } else if d.paired {
             "Paired"
         } else {

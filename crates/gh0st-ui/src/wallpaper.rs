@@ -15,7 +15,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 /// The built-in pictures, drawn from the palette's colours.
-pub const BUILTINS: &[&str] = &["aurora", "contour"];
+pub const BUILTINS: &[&str] = &["aurora", "contour", "space"];
 
 /// `gh0st.wallpaper` for the user's own picture, kept at [`picture_path`].
 pub const OWN: &str = "picture";
@@ -82,6 +82,7 @@ pub fn builtin(name: &str, p: &Palette, w: usize, h: usize) -> Option<Picture> {
     let px = match name {
         "aurora" => aurora(p, w, h),
         "contour" => contour(p, w, h),
+        "space" => space(p, w, h),
         _ => return None,
     };
     Some(Picture { w, h, px })
@@ -140,6 +141,62 @@ fn contour(p: &Palette, w: usize, h: usize) -> Vec<[f32; 3]> {
             let ink = (1.0 - smooth((1.0 - d) / 0.12)) * 0.65;
             let t = (x as f32 / w as f32 + y as f32 / h as f32) / 2.0;
             v.push(lerp3(lerp3(a, b, t), line, ink));
+        }
+    }
+    v
+}
+
+/// A small hash, so the stars land the same on every bake.
+fn hash(n: u32) -> u32 {
+    let mut x = n.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^ (x >> 12)
+}
+
+/// Grid Home's space: stars over a night sky, a faint band of the tints,
+/// and a ringed planet in the accent, low on the right.
+fn space(p: &Palette, w: usize, h: usize) -> Vec<[f32; 3]> {
+    let night = lerp3(f3(p.bg), [0.0; 3], 0.55);
+    let haze = f3(p.tints[1]);
+    let glow = f3(p.tints[4]);
+    let planet = f3(p.accent);
+    let star = lerp3(f3(p.fg), [255.0; 3], 0.5);
+    let (wf, hf) = (w as f32, h as f32);
+    // The planet's centre and radius scale with the screen.
+    let (cx, cy, r) = (wf * 0.78, hf * 0.66, hf * 0.36);
+    let mut v = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 / wf, y as f32 / hf);
+            // A band of haze from top left to bottom right.
+            let band = (-(((fy - fx * 0.55 - 0.15) / 0.18).powi(2))).exp();
+            let mut c = lerp3(night, haze, band * 0.22);
+            c = lerp3(c, glow, band * 0.08 * (fx * 9.0).sin().abs());
+            // Stars: about one in 90 pixels, a few brighter.
+            let hsh = hash((y * w + x) as u32);
+            if hsh.is_multiple_of(90) {
+                let b = 0.35 + (hsh >> 8) as f32 % 100.0 / 154.0;
+                c = lerp3(c, star, b);
+            }
+            let (dx, dy) = (x as f32 - cx, (y as f32 - cy) * 1.0);
+            let d = (dx * dx + dy * dy).sqrt();
+            // A ring: a thin tilted ellipse round the planet, behind it on top.
+            let (rx, ry) = (dx / (r * 1.9), dy / (r * 0.38));
+            let ring = (rx * rx + ry * ry).sqrt();
+            let on_ring = (ring - 1.0).abs() < 0.07 && !(d < r && dy < 0.0);
+            if d < r {
+                // Lit from the top left, a soft terminator.
+                let lit = ((-dx - dy) / r * 0.5 + 0.55).clamp(0.08, 1.0);
+                let stripe = 0.08 * ((dy / r) * 9.0).sin();
+                c = lerp3(night, planet, (lit + stripe).clamp(0.05, 1.0));
+                // A rim of light at the edge.
+                c = lerp3(c, haze, smooth((d - r * 0.9) / (r * 0.1)) * 0.35);
+            }
+            if on_ring {
+                c = lerp3(c, lerp3(planet, star, 0.4), 0.55);
+            }
+            v.push(c);
         }
     }
     v
