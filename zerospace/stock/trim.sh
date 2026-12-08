@@ -7,6 +7,10 @@ set -eu
 
 drop=/etc/systemd/system/lightdm.service.d/gh0st-hdmi.conf
 cfg=/boot/firmware/config.txt
+us=/etc/systemd/system/systemd-user-sessions.service
+# Jobs that ran at boot and slowed it: apt's own daily check (Updates does
+# that), the swap file's resize, the filesystem scrub's cleanup.
+quiet="apt-daily.timer apt-daily-upgrade.timer rpi-resize-swap-file.service e2scrub_reap.service"
 rj_desktop=/usr/share/APPLaunch/applications/raspyjack.desktop
 rj_run=/usr/share/APPLaunch/apps/raspyjack/run-raspyjack.sh
 rj_wrap=/usr/local/bin/raspyjack-ondemand
@@ -39,6 +43,14 @@ CONF
         sudo sed -i -e 's/^splash_screen=/#splash_screen=/' -e 's/^gpu_mem=128/gpu_mem=64/' "$cfg"
         grep -q "^disable_splash=" "$cfg" || sudo sed -i '/^gpu_mem=/a disable_splash=1\nboot_delay=0' "$cfg"
     fi
+    echo "== The home screen doesn't wait for the network (as Gh0st OS)"
+    {
+        echo "# systemd's unit without network.target, as Gh0st OS ships it: the"
+        echo "# shell's session no longer waits about 8 s for NetworkManager."
+        sed '/^After=/s/ network\.target//' /usr/lib/systemd/system/systemd-user-sessions.service
+    } | sudo tee "$us" >/dev/null
+    echo "== Boot-time background jobs off"
+    sudo systemctl disable $quiet 2>/dev/null || true
     echo "== accounts-daemon and upower start only when asked; adb off"
     sudo systemctl disable $lazy 2>/dev/null || true
     if systemctl is-enabled adbd.service >/dev/null 2>&1; then
@@ -85,6 +97,8 @@ undo)
     sudo systemctl unmask plymouth-start.service plymouth-quit-wait.service \
         plymouth-quit.service plymouth-read-write.service 2>/dev/null || true
     [ -e "$cfg.before-gh0st" ] && sudo mv -f "$cfg.before-gh0st" "$cfg"
+    sudo rm -f "$us"
+    sudo systemctl enable $quiet 2>/dev/null || true
     sudo systemctl enable $lazy 2>/dev/null || true
     if [ -e /etc/gh0st-adbd-was-on ]; then
         sudo systemctl enable adbd.service
