@@ -10,6 +10,8 @@ rj_desktop=/usr/share/APPLaunch/applications/raspyjack.desktop
 rj_run=/usr/share/APPLaunch/apps/raspyjack/run-raspyjack.sh
 rj_wrap=/usr/local/bin/raspyjack-ondemand
 rj_rule=/etc/polkit-1/rules.d/49-gh0st-raspyjack.rules
+# Started on demand over D-Bus when something asks; Gh0st uses neither.
+lazy="accounts-daemon.service upower.service"
 rj_units="raspyjack-caddy-autoconfig.service caddy.service raspyjack-webui.service raspyjack-device.service"
 
 case "${1:-apply}" in
@@ -30,6 +32,12 @@ CONF
     echo "== Plymouth off (Gh0st draws the boot screen)"
     sudo systemctl mask plymouth-start.service plymouth-quit-wait.service \
         plymouth-quit.service plymouth-read-write.service 2>/dev/null || true
+    echo "== accounts-daemon and upower start only when asked; adb off"
+    sudo systemctl disable $lazy 2>/dev/null || true
+    if systemctl is-enabled adbd.service >/dev/null 2>&1; then
+        sudo systemctl disable adbd.service
+        sudo touch /etc/gh0st-adbd-was-on
+    fi
     if [ -e "$rj_desktop" ] && [ -x "$rj_run" ]; then
         echo "== RaspyJack starts only when you open it"
         sudo tee "$rj_wrap" >/dev/null <<WRAP
@@ -69,6 +77,11 @@ undo)
     sudo systemctl enable NetworkManager-wait-online.service 2>/dev/null || true
     sudo systemctl unmask plymouth-start.service plymouth-quit-wait.service \
         plymouth-quit.service plymouth-read-write.service 2>/dev/null || true
+    sudo systemctl enable $lazy 2>/dev/null || true
+    if [ -e /etc/gh0st-adbd-was-on ]; then
+        sudo systemctl enable adbd.service
+        sudo rm -f /etc/gh0st-adbd-was-on
+    fi
     if [ -e "$rj_desktop.gh0st-orig" ]; then
         sudo mv -f "$rj_desktop.gh0st-orig" "$rj_desktop"
         sudo rm -f "$rj_wrap" "$rj_rule"
