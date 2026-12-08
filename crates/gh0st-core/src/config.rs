@@ -130,6 +130,9 @@ pub mod key {
     /// Seconds before the screen goes dark, as stock stores it. 0 is never.
     pub const DARK_TIME: &str = "dark_time";
     pub const PALETTE: &str = "gh0st.palette";
+    /// "pixel": Terminus, a bitmap face, everywhere, as Grid Home's pixel
+    /// look. Anything else: Inter for body text and titles.
+    pub const FONT: &str = "gh0st.font";
     /// `12h`, else 24-hour.
     pub const CLOCK: &str = "gh0st.clock";
     pub const ANIMATIONS: &str = "gh0st.animations";
@@ -292,6 +295,10 @@ impl Config {
 
     pub fn clock_24h(&self) -> bool {
         self.get_str(key::CLOCK) != Some("12h")
+    }
+
+    pub fn pixel_font(&self) -> bool {
+        self.get_str(key::FONT) == Some("pixel")
     }
 
     pub fn palette_name(&self) -> Option<&str> {

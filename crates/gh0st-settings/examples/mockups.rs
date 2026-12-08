@@ -130,6 +130,7 @@ fn sample_state() -> State {
         output: "bluez_output.41_42_A1_00_12_9F.1".into(),
         layout: Layout::Grid,
         palette: "Mint",
+        pixel_font: false,
         palettes: theme::PALETTES
             .iter()
             .map(|p| (p.name, gh0st_ui::color::luminance(p.bg) > 0.5))

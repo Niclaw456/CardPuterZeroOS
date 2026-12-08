@@ -1604,6 +1604,21 @@ pub const FONTS: Fonts = Fonts {
     clock: &font::SANS_50_BOLD,
 };
 
+/// Grid Home's pixel look: Terminus for everything but the lock's clock,
+/// at sizes whose widths stay near Inter's, so lines fit as they did.
+pub const PIXEL_FONTS: Fonts = Fonts {
+    small: &font::TERMINUS_16,
+    small_bold: &font::TERMINUS_16_BOLD,
+    body: &font::TERMINUS_16,
+    body_bold: &font::TERMINUS_16_BOLD,
+    title: &font::TERMINUS_18_BOLD,
+    big: &font::TERMINUS_20_BOLD,
+    mono: &font::MONO_12,
+    mono_bold: &font::MONO_12_BOLD,
+    chip: &font::TERMINUS_12_BOLD,
+    clock: &font::SANS_50_BOLD,
+};
+
 /// The CardputerZero's page between its bars. A page always keeps at least
 /// this: a bigger screen's spare rows go to extras such as a detail panel.
 pub const PAGE_MIN_H: i32 = CARDPUTER.height - CARDPUTER.bar_h - CARDPUTER.hint_h;
@@ -1665,6 +1680,12 @@ impl Theme {
             m: CARDPUTER,
             f: FONTS,
         }
+    }
+
+    /// The same theme in the pixel faces, or the usual ones.
+    pub fn with_pixel(mut self, pixel: bool) -> Theme {
+        self.f = if pixel { PIXEL_FONTS } else { FONTS };
+        self
     }
 
     /// As [`new`](Theme::new), for a screen of `w` by `h`. `GH0ST_KEYS=apart`

@@ -638,7 +638,8 @@ impl Shell {
                 (panel, Input::Device(dev), size)
             }
         };
-        let t = Theme::sized(theme::named(config.palette_name()), w, h);
+        let t =
+            Theme::sized(theme::named(config.palette_name()), w, h).with_pixel(config.pixel_font());
         let on_device = sim.is_none();
         // Without overlays (M5's driver) the shell has no mouse at all. A
         // driver from before slot 2 has no cursor: a touch works, a mouse
@@ -1953,6 +1954,7 @@ impl Shell {
     fn reload_config(&mut self) {
         self.config = Config::load(&config::default_path());
         self.t.c = theme::named(self.config.palette_name());
+        self.t = self.t.with_pixel(self.config.pixel_font());
         self.home.set_layout(Layout::of(&self.config));
         self.terminal = terminal_of(&self.config);
         self.dark_ms = self.config.dark_ms();

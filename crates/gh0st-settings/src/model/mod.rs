@@ -86,6 +86,8 @@ pub enum Setting {
     Palette,
     /// The picture behind home and the lock.
     Wallpaper,
+    /// Inter, or Terminus everywhere.
+    Font,
     Animations,
     /// System sounds on or off.
     Sounds,

@@ -358,6 +358,8 @@ pub struct State {
     pub output: String,
     pub layout: Layout,
     pub palette: &'static str,
+    /// `gh0st.font` is "pixel".
+    pub pixel_font: bool,
     /// Every palette there is, and whether each is light: filled only for
     /// the Palette page, as it reads the scheme files.
     pub palettes: Vec<(&'static str, bool)>,
@@ -673,6 +675,12 @@ pub fn build(id: &PageId, s: &State) -> Page {
                     "Wallpaper",
                     Value::Choice(wallpaper_label(&s.wallpaper).into()),
                     Act::Set(Setting::Wallpaper),
+                ),
+                Item::new(
+                    "file-text",
+                    "Font",
+                    Value::Choice(if s.pixel_font { "Pixel" } else { "Inter" }.into()),
+                    Act::Set(Setting::Font),
                 ),
                 Item::new(
                     "folder",
@@ -1399,7 +1407,7 @@ fn conn(s: &State, name: &str) -> Vec<Item> {
             Act::Set(Setting::ConnAuto),
         ),
         Item::new(
-            "star",
+            "flag",
             "Join first",
             Value::Toggle(c.first),
             Act::Set(Setting::ConnFirst),

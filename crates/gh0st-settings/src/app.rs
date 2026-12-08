@@ -398,6 +398,7 @@ impl Settings {
         s.layout = Layout::of(&config);
         // The SDK switches the theme only after this key is handled, so the
         // file, not the theme, has the palette just picked.
+        s.pixel_font = config.pixel_font();
         s.palette = config
             .palette_name()
             .and_then(theme::find)
@@ -689,6 +690,15 @@ impl Settings {
                 let p = all[cycle(i, d, all.len())];
                 // The SDK follows this key, so the new palette shows at once.
                 cx.settings().set_str(key::PALETTE, p.name);
+            }
+            Setting::Font => {
+                let next = if self.state.pixel_font {
+                    "inter"
+                } else {
+                    "pixel"
+                };
+                // The SDK and the shell follow this key, as for the palette.
+                cx.settings().set_str(key::FONT, next);
             }
             Setting::Wallpaper => {
                 let all = crate::model::pages::wallpapers(self.state.own_picture);

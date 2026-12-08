@@ -327,7 +327,8 @@ impl Runtime {
     pub fn new(page: Box<dyn Page>, config: Option<PathBuf>, size: (i32, i32)) -> Runtime {
         let mut s = Shared::new(Theme::default(), config);
         let palette = s.settings.config().palette_name().unwrap_or("").to_string();
-        s.theme = Theme::sized(theme::named(Some(&palette)), size.0, size.1);
+        let pixel = s.settings.config().pixel_font();
+        s.theme = Theme::sized(theme::named(Some(&palette)), size.0, size.1).with_pixel(pixel);
         let t = s.theme;
         Runtime {
             stack: vec![page],
@@ -766,10 +767,13 @@ impl Runtime {
     /// Follows `gh0st.palette`, so a change to it shows at once.
     pub(crate) fn retheme(&mut self) {
         let name = self.s.settings.config().palette_name().unwrap_or("");
-        if name != self.palette {
+        let pixel = self.s.settings.config().pixel_font();
+        let was_pixel = std::ptr::eq(self.s.theme.f.body, theme::PIXEL_FONTS.body);
+        if name != self.palette || pixel != was_pixel {
             self.palette = name.to_string();
             let m = self.s.theme.m;
-            self.s.theme = Theme::sized(theme::named(Some(name)), m.width, m.height);
+            self.s.theme =
+                Theme::sized(theme::named(Some(name)), m.width, m.height).with_pixel(pixel);
             self.dirty = true;
         }
     }
