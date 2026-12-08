@@ -6,6 +6,11 @@
 set -eu
 
 drop=/etc/systemd/system/lightdm.service.d/gh0st-hdmi.conf
+rj_desktop=/usr/share/APPLaunch/applications/raspyjack.desktop
+rj_run=/usr/share/APPLaunch/apps/raspyjack/run-raspyjack.sh
+rj_wrap=/usr/local/bin/raspyjack-ondemand
+rj_rule=/etc/polkit-1/rules.d/49-gh0st-raspyjack.rules
+rj_units="raspyjack-caddy-autoconfig.service caddy.service raspyjack-webui.service raspyjack-device.service"
 
 case "${1:-apply}" in
 apply)
@@ -25,6 +30,35 @@ CONF
     echo "== Plymouth off (Gh0st draws the boot screen)"
     sudo systemctl mask plymouth-start.service plymouth-quit-wait.service \
         plymouth-quit.service plymouth-read-write.service 2>/dev/null || true
+    if [ -e "$rj_desktop" ] && [ -x "$rj_run" ]; then
+        echo "== RaspyJack starts only when you open it"
+        sudo tee "$rj_wrap" >/dev/null <<WRAP
+#!/bin/sh
+# RaspyJack's web server and helpers run only while the app is open.
+systemctl start $rj_units
+$rj_run "\$@"
+rc=\$?
+systemctl stop $(echo "$rj_units" | cut -d' ' -f2-)
+exit \$rc
+WRAP
+        sudo chmod 755 "$rj_wrap"
+        user=$(id -un)
+        sudo tee "$rj_rule" >/dev/null <<RULE
+// $user may start and stop RaspyJack's services without a password.
+polkit.addRule(function (action, subject) {
+    if (action.id != "org.freedesktop.systemd1.manage-units" || subject.user != "$user")
+        return polkit.Result.NOT_HANDLED;
+    var units = "$rj_units".split(" ");
+    var verb = action.lookup("verb");
+    if (units.indexOf(action.lookup("unit")) >= 0 && (verb == "start" || verb == "stop"))
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});
+RULE
+        [ -e "$rj_desktop.gh0st-orig" ] || sudo cp -p "$rj_desktop" "$rj_desktop.gh0st-orig"
+        sudo sed -i "s|^Exec=.*|Exec=$rj_wrap|" "$rj_desktop"
+        sudo systemctl disable --now $rj_units phpsessionclean.timer 2>/dev/null || true
+    fi
     sudo systemctl daemon-reload
     echo "Done. Reboot, then run: free -m"
     ;;
@@ -35,6 +69,11 @@ undo)
     sudo systemctl enable NetworkManager-wait-online.service 2>/dev/null || true
     sudo systemctl unmask plymouth-start.service plymouth-quit-wait.service \
         plymouth-quit.service plymouth-read-write.service 2>/dev/null || true
+    if [ -e "$rj_desktop.gh0st-orig" ]; then
+        sudo mv -f "$rj_desktop.gh0st-orig" "$rj_desktop"
+        sudo rm -f "$rj_wrap" "$rj_rule"
+        sudo systemctl enable $rj_units phpsessionclean.timer 2>/dev/null || true
+    fi
     sudo systemctl daemon-reload
     echo "Undone. Reboot to finish."
     ;;
