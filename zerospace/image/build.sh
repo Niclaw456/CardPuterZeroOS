@@ -54,7 +54,10 @@ name=zerospace-os-$(date +%Y%m%d).img.xz
 mv zerospace.img.xz "$out/$name"
 cd "$out"
 sha256sum "$name" > "$name.sha256"
-# Release files may be 2 GB at most: split, numbered from 001 for 7-Zip.
-split -b 1900M --numeric-suffixes=1 -a 3 "$name" "$name."
-rm "$name"
+# Release files may be 2 GB at most: split a bigger one, numbered from 001
+# for 7-Zip.
+if [ "$(stat -c %s "$name")" -gt 1990000000 ]; then
+    split -b 1900M --numeric-suffixes=1 -a 3 "$name" "$name."
+    rm "$name"
+fi
 ls -la "$out"

@@ -33,7 +33,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release download stock-test -p zerospace-stock-test.tar.gz -D "$RUNNER_TEMP"
       - name: Build
-        run: sudo zerospace/image/build.sh "$RUNNER_TEMP/zerospace-stock-test.tar.gz" "$RUNNER_TEMP/out"
+        run: |
+          sudo zerospace/image/build.sh "$RUNNER_TEMP/zerospace-stock-test.tar.gz" "$RUNNER_TEMP/out"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/out"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,11 +46,10 @@ jobs:
           ZeroSpace OS: the official M5 CardputerZero system with the ZeroSpace shell, boot splash and apps.
           Built from: $base
 
-          The image comes in parts. Download every .xz.NNN file and the .sha256 into one folder.
-          - Windows: open the .001 file with 7-Zip and extract; it joins the parts.
-          - Linux or macOS: cat zerospace-os-*.img.xz.0* > zerospace-os.img.xz
-          Flash the .img.xz with M5 Imager or Raspberry Pi Imager, and set your user and Wi-Fi there.
+          Download the .img.xz and flash it with M5 Imager or Raspberry Pi Imager ("Use custom").
+          Set your user name, password and Wi-Fi there.
+          If it ever comes in parts (.xz.001, .002...), download them all: 7-Zip joins them when you open .001.
           NOTES
           gh release delete zerospace-image -y --cleanup-tag || true
           gh release create zerospace-image --prerelease --title "ZeroSpace OS image" --notes-file notes.md \
-            zerospace-os-*.img.xz.* 
+            zerospace-os-*.img.xz*
