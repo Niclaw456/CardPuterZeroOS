@@ -43,6 +43,11 @@ CONF
         sudo sed -i -e 's/^splash_screen=/#splash_screen=/' -e 's/^gpu_mem=128/gpu_mem=64/' "$cfg"
         grep -q "^disable_splash=" "$cfg" || sudo sed -i '/^gpu_mem=/a disable_splash=1\nboot_delay=0' "$cfg"
     fi
+    if [ -f "$cfg" ] && grep -q "^auto_initramfs=1" "$cfg"; then
+        echo "== No startup image (initramfs): a faster boot"
+        [ -e "$cfg.before-gh0st" ] || sudo cp -p "$cfg" "$cfg.before-gh0st"
+        sudo sed -i 's/^auto_initramfs=1/auto_initramfs=0/' "$cfg"
+    fi
     echo "== The home screen doesn't wait for the network (as ZeroSpace OS)"
     {
         echo "# systemd's unit without network.target, as ZeroSpace OS ships it: the"
