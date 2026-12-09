@@ -453,6 +453,30 @@ pub fn usb_power_rule(save: bool) -> String {
     )
 }
 
+/// The 5 V outputs on the Grove port and the 14-pin header: the helper's
+/// word for each and the M5IOE1 LED that switches it.
+pub const PORTS: [(&str, &str); 2] = [("grove", "grove_5v_out"), ("ext", "ext_5v_out")];
+pub const PORT_RULE: &str = "/etc/udev/rules.d/61-gh0st-ports.rules";
+
+/// Whether a port's 5 V is on, from `leds` (`/sys/class/leds`); None
+/// where the board has no such switch.
+pub fn port_power(leds: &Path, led: &str) -> Option<bool> {
+    let b = std::fs::read_to_string(leds.join(led).join("brightness")).ok()?;
+    Some(b.trim() != "0")
+}
+
+/// The udev rule that keeps each port's 5 V as the user left it.
+pub fn port_rule(states: &[(&str, bool)]) -> String {
+    let mut s = String::from("# Settings > USB and ports.\n");
+    for (led, on) in states {
+        s.push_str(&format!(
+            "ACTION==\"add\", SUBSYSTEM==\"leds\", KERNEL==\"{led}\", ATTR{{brightness}}=\"{}\"\n",
+            u8::from(*on)
+        ));
+    }
+    s
+}
+
 pub const NM_HOSTNAME_DROPIN: &str = "/etc/NetworkManager/conf.d/90-gh0st-dhcp-hostname.conf";
 pub const NM_IP6_PRIVACY_DROPIN: &str = "/etc/NetworkManager/conf.d/90-gh0st-ip6-privacy.conf";
 pub const NM_POWERSAVE_DROPIN: &str = "/etc/NetworkManager/conf.d/90-gh0st-wifi-powersave.conf";
@@ -942,5 +966,18 @@ mod tests {
             names,
             ["Uganda", "United States", "US minor outlying islands"]
         );
+    }
+
+    #[test]
+    fn port_rule_keeps_each_ports_power() {
+        let r = port_rule(&[("grove_5v_out", false), ("ext_5v_out", true)]);
+        assert!(r.contains("KERNEL==\"grove_5v_out\", ATTR{brightness}=\"0\""));
+        assert!(r.contains("KERNEL==\"ext_5v_out\", ATTR{brightness}=\"1\""));
+        let d = std::env::temp_dir().join(format!("gh0st-leds-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("grove_5v_out")).unwrap();
+        std::fs::write(d.join("grove_5v_out/brightness"), "1\n").unwrap();
+        assert_eq!(port_power(&d, "grove_5v_out"), Some(true));
+        assert_eq!(port_power(&d, "ext_5v_out"), None);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

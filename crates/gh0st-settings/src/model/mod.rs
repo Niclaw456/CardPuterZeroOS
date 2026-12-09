@@ -137,6 +137,8 @@ pub enum Setting {
     DarkWifi,
     /// The built-in Ethernet chip may suspend.
     UsbPower,
+    GrovePower,
+    ExtPower,
     /// The shell mounts a USB drive when it is plugged in.
     DriveAutomount,
     /// The daily update check's timer.

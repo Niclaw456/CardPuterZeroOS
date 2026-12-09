@@ -21,6 +21,7 @@
 //!     gh0st-helper dns auto|SERVERS              password
 //!     gh0st-helper rfkill bluetooth|wlan on|off
 //!     gh0st-helper usb-power on|off
+//!     gh0st-helper port grove|ext on|off
 //!     gh0st-helper usb-hid hold                  until stdin closes
 //!     gh0st-helper app-keyboard
 //!     gh0st-helper bt-classic on|off
@@ -160,6 +161,8 @@ pub enum Verb {
     Rfkill(Radio, bool),
     /// The built-in Ethernet chip may suspend.
     UsbPower(bool),
+    /// A port's 5 V out, by its word in `sysconf::PORTS`.
+    Port(&'static str, bool),
     /// The Keyboard app's USB gadget, held while stdin is open.
     UsbHid,
     /// A virtual keyboard for one sandboxed app, handed to the shell.
@@ -256,6 +259,8 @@ impl Verb {
             | Verb::WifiPowersave(_)
             | Verb::Hotspot(_)
             | Verb::UsbPower(_)
+            // Power out to what the user plugged in, on their own device.
+            | Verb::Port(..)
             // A keyboard that needs a cable and the side switch, typing
             // only what the app that holds it sends.
             | Verb::UsbHid
@@ -341,6 +346,10 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["rfkill", "bluetooth", s] => Verb::Rfkill(Radio::Bluetooth, on(s)?),
         ["rfkill", "wlan", s] => Verb::Rfkill(Radio::Wlan, on(s)?),
         ["usb-power", s] => Verb::UsbPower(on(s)?),
+        ["port", p, s] => {
+            let (word, _) = sysconf::PORTS.iter().find(|(w, _)| w == p)?;
+            Verb::Port(word, on(s)?)
+        }
         ["usb-hid", "hold"] => Verb::UsbHid,
         ["app-keyboard"] => Verb::AppKeyboard,
         ["files-worker"] => Verb::FilesWorker,
@@ -693,6 +702,21 @@ fn usb_power(save: bool) -> Result<(), String> {
         std::fs::write(&f, value).map_err(|e| format!("{}: {e}", f.display()))?;
     }
     Ok(())
+}
+
+fn port(word: &str, on: bool) -> Result<(), String> {
+    let leds = Path::new("/sys/class/leds");
+    let (_, led) = sysconf::PORTS
+        .iter()
+        .find(|(w, _)| *w == word)
+        .ok_or("no such port")?;
+    let f = leds.join(led).join("brightness");
+    std::fs::write(&f, if on { "1" } else { "0" }).map_err(|e| format!("{}: {e}", f.display()))?;
+    let states: Vec<(&str, bool)> = sysconf::PORTS
+        .iter()
+        .filter_map(|(_, l)| sysconf::port_power(leds, l).map(|s| (*l, s)))
+        .collect();
+    write_conf(sysconf::PORT_RULE, &sysconf::port_rule(&states))
 }
 
 /// A whole drop-in of ours, its directory made if missing.
@@ -1258,6 +1282,7 @@ fn act(v: Verb) -> Result<(), String> {
         Verb::SetupFinish => setup_finish(),
         Verb::Rfkill(radio, on) => rfkill::set(radio, !on).map_err(|e| format!("/dev/rfkill: {e}")),
         Verb::UsbPower(on) => usb_power(on),
+        Verb::Port(word, on) => port(word, on),
         Verb::UsbHid => usb_hid_hold(),
         Verb::AppKeyboard => app_keyboard(),
         // main runs it before auth, as it reads its own line.
@@ -1864,6 +1889,8 @@ mod tests {
             ("dns 9.9.9.9", true),
             ("rfkill wlan on", false),
             ("usb-power on", false),
+            ("port grove off", false),
+            ("port ext on", false),
             ("wifi-powersave on", false),
             ("hotspot on", false),
             ("hotspot off", false),

@@ -424,6 +424,10 @@ pub struct State {
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
     pub usb_power: Option<bool>,
+    /// 5 V out on the Grove port and the 14-pin header; None where the
+    /// board can't switch it.
+    pub grove_5v: Option<bool>,
+    pub ext_5v: Option<bool>,
     /// `gh0st.drives.automount`: the shell mounts drives as they plug in.
     pub drive_automount: bool,
     /// The local date and time, "2026-11-21 14:32", when System opened.
@@ -856,7 +860,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
             vec![("U", "scan"), ("Del", "forget")],
         ),
         PageId::System => ("System", Body::List(system(s)), vec![]),
-        PageId::Usb => ("USB", Body::List(usb(s)), vec![]),
+        PageId::Usb => ("USB and ports", Body::List(usb(s)), vec![]),
         PageId::TimeZone(region) => ("Time zone", Body::List(zones(s, region.as_deref())), vec![]),
         PageId::CountryZones => ("Time zone", Body::List(country_zones(s)), vec![]),
         PageId::Advanced => ("Advanced", Body::List(advanced(s)), vec![]),
@@ -996,7 +1000,7 @@ fn root(s: &State) -> Vec<Item> {
         link("bluetooth", "Bluetooth", on_off(s.bt_on), PageId::Bluetooth),
         link("sun", "Display", pct(s.brightness), PageId::Display),
         link("volume-2", "Sound", sound, PageId::Sound),
-        link("usb", "USB", String::new(), PageId::Usb),
+        link("usb", "USB and ports", String::new(), PageId::Usb),
         link(
             "palette",
             "Appearance",
@@ -1832,6 +1836,19 @@ fn usb(s: &State) -> Vec<Item> {
             Act::Set(Setting::UsbPower),
         ));
     }
+    for (on, label, set) in [
+        (s.grove_5v, "Grove port power", Setting::GrovePower),
+        (s.ext_5v, "14-pin header power", Setting::ExtPower),
+    ] {
+        if let Some(on) = on {
+            out.push(Item::new(
+                "plug-zap",
+                label,
+                Value::Toggle(on),
+                Act::Set(set),
+            ));
+        }
+    }
     out
 }
 
@@ -2271,6 +2288,11 @@ mod tests {
         s.usb_power = Some(false);
         let p = build(&PageId::Usb, &s);
         assert_eq!(p.item(1).unwrap().act, Act::Set(Setting::UsbPower));
+        s.grove_5v = Some(true);
+        s.ext_5v = Some(false);
+        let p = build(&PageId::Usb, &s);
+        assert_eq!(p.item(2).unwrap().act, Act::Set(Setting::GrovePower));
+        assert_eq!(p.item(3).unwrap().value, Value::Toggle(false));
     }
 
     #[test]

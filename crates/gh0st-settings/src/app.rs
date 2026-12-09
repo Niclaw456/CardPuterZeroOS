@@ -847,6 +847,15 @@ impl Settings {
                 };
                 self.helper(cx, &["usb-power", if on { "off" } else { "on" }], done);
             }
+            Setting::GrovePower | Setting::ExtPower => {
+                let (word, on, name) = if *s == Setting::GrovePower {
+                    ("grove", self.state.grove_5v == Some(true), "Grove port")
+                } else {
+                    ("ext", self.state.ext_5v == Some(true), "14-pin header")
+                };
+                let done = format!("{name} power {}", if on { "off" } else { "on" });
+                self.helper(cx, &["port", word, if on { "off" } else { "on" }], &done);
+            }
             Setting::LockAfter => {
                 let i = LOCK_AFTERS
                     .iter()
@@ -2030,6 +2039,9 @@ impl Settings {
             .trim()
             .to_string();
         s.usb_power = sysconf::usb_power(Path::new("/sys/bus/usb/devices"));
+        let leds = Path::new("/sys/class/leds");
+        s.grove_5v = sysconf::port_power(leds, sysconf::PORTS[0].1);
+        s.ext_5v = sysconf::port_power(leds, sysconf::PORTS[1].1);
         s.hostname = read(Path::new("/proc/sys/kernel/hostname"))
             .unwrap_or_default()
             .trim()
@@ -2581,6 +2593,14 @@ impl Settings {
                                 self.run(cx, NetJob::Tailscale, &["sh", "-c", TS_QUERY]);
                             }
                             Some("update-auto") => self.state.update_daily = Some(arg_on),
+                            Some("port") => {
+                                let on = call.args.get(2).map(String::as_str) == Some("on");
+                                match call.args.get(1).map(String::as_str) {
+                                    Some("grove") => self.state.grove_5v = Some(on),
+                                    Some("ext") => self.state.ext_5v = Some(on),
+                                    _ => {}
+                                }
+                            }
                             Some("os-update") => {
                                 self.state.zs_version = std::fs::read_to_string(ZS_VERSION)
                                     .unwrap_or_default()
