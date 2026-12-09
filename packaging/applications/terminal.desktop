@@ -2,7 +2,8 @@
 Type=Application
 Name=Terminal
 Comment=Shell, tabs, history
-Exec=/usr/bin/gh0st-term
+Exec=/usr/bin/gh0st-term %f
+MimeType=inode/directory;
 Icon=gh0st:square-terminal
 Terminal=false
 X-Gh0st-Background=true

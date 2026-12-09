@@ -8,6 +8,7 @@ fn term(script: &str) -> Driver {
     let opts = Options {
         command: Some(vec!["/bin/sh".into(), "-c".into(), script.into()]),
         sysplause: false,
+        dir: None,
     };
     let mut d = Driver::new(Term::new(opts));
     d.pump(300);

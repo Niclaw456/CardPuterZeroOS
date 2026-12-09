@@ -23,6 +23,7 @@ fn a_program_with_the_panel_has_the_screen_and_the_keys() {
     let opts = Options {
         command: Some(vec!["/bin/sh".into(), "-c".into(), script]),
         sysplause: false,
+        dir: None,
     };
     let mut d = Driver::new(Term::new(opts));
     d.pump(500);

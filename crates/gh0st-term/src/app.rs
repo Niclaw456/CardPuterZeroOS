@@ -19,7 +19,7 @@ use gh0st_ui::widgets;
 use gh0st_ui::{Rect, Theme, theme};
 use std::cell::RefCell;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Most bytes read from one PTY per loop turn, so keys stay answered under
 /// a flood.
@@ -53,16 +53,20 @@ pub struct Options {
     pub command: Option<Vec<String>>,
     /// `GH0ST_SYSPLAUSE=1`: after the command ends, wait for a key.
     pub sysplause: bool,
+    /// A folder to start in: Settings > Default apps > Folders.
+    pub dir: Option<PathBuf>,
 }
 
 impl Options {
     pub fn from_args(args: impl Iterator<Item = String>) -> Options {
         let args: Vec<String> = args.collect();
         let mut command = None;
+        let mut dir = None;
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
                 "--sim" => i += 1,
+                a if !a.starts_with('-') && Path::new(a).is_dir() => dir = Some(PathBuf::from(a)),
                 "-e" => {
                     command = Some(args[i + 1..].to_vec()).filter(|c| !c.is_empty());
                     break;
@@ -74,6 +78,7 @@ impl Options {
         Options {
             command,
             sysplause: std::env::var("GH0ST_SYSPLAUSE").is_ok_and(|v| v == "1"),
+            dir,
         }
     }
 }
@@ -435,6 +440,7 @@ impl Term {
                     .and_then(|t| t.vt.t.cwd.clone())
                     .map(PathBuf::from)
                     .filter(|p| p.is_dir())
+                    .or_else(|| self.opts.dir.clone().filter(|p| p.is_dir()))
                     .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
                 (vec![sh], Some(name), cwd)
             }
