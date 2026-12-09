@@ -239,6 +239,19 @@ System > Updates:
 Each setting has one home. Check now and Clear downloads are in the app's
 menu only; the daily check and the channel are in Settings only.
 
+## ZeroSpace update
+
+ZeroSpace runs on M5's system, not from our apt repo, so apt can't update
+it. Settings > Updates has two rows of its own for that. The first shows
+the installed build, from `/usr/share/zerospace/VERSION`. The second reads
+`VERSION` from the fork's `stock-test` release and offers the newer build.
+
+Install runs `gh0st-helper os-update`, gated by the user's password. It
+starts a transient unit, `zerospace-update`, so closing Settings can't cut
+it short. The unit downloads the bundle and its `.sha256`, refuses a
+mismatch, then runs the bundle's `install-system.sh` as root. Settings
+then offers to restart the shell onto the new build.
+
 ## Notifications
 
 A file per notice. Root services, our apps and stock apps can all post one,

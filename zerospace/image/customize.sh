@@ -89,3 +89,5 @@ fi
 
 echo "== Name"
 echo "ZeroSpace OS ($(cat "$b/VERSION" 2>/dev/null || echo dev))" > /etc/zerospace-release
+# Settings' ZeroSpace update compares this with GitHub's.
+[ -f "$b/VERSION" ] && install -D -m 644 "$b/VERSION" /usr/share/zerospace/VERSION

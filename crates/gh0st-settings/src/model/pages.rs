@@ -457,6 +457,11 @@ pub struct State {
     pub updates: gh0st_core::update::State,
     /// The daily check's timer is enabled; None before the query answers.
     pub update_daily: Option<bool>,
+    /// ZeroSpace's installed build, from `/usr/share/zerospace/VERSION`.
+    pub zs_version: String,
+    /// The newest build on GitHub: None before a check, empty when it
+    /// failed.
+    pub zs_latest: Option<String>,
     /// The pinned app being moved on the Apps page.
     pub moving: Option<String>,
     pub about: Vec<(String, String)>,
@@ -1634,7 +1639,38 @@ fn updates(s: &State) -> Vec<Item> {
             Act::Set(Setting::UpdateChannel),
         ),
         Item::new("clock", "Last check", Value::Text(last), Act::None),
+        Item::new(
+            "gh0st-components",
+            "ZeroSpace",
+            Value::Text(or_dash(&s.zs_version)),
+            Act::None,
+        ),
+        zerospace(s),
     ]
+}
+
+/// The row under the installed build: check GitHub, or install what it has.
+fn zerospace(s: &State) -> Item {
+    let (label, value, cmd) = match s.zs_latest.as_deref() {
+        None => ("Check GitHub", String::new(), Command::ZsCheck),
+        Some("") => ("Couldn't reach GitHub", "retry".into(), Command::ZsCheck),
+        Some(v) if v == s.zs_version => ("ZeroSpace is up to date", v.into(), Command::ZsCheck),
+        Some(v) => ("Install ZeroSpace update", v.into(), Command::ZsUpdate),
+    };
+    Item::new(
+        "cloud-download",
+        label,
+        Value::TextChevron(value),
+        Act::Run(cmd),
+    )
+}
+
+fn or_dash(v: &str) -> String {
+    if v.is_empty() {
+        "Unknown".into()
+    } else {
+        v.into()
+    }
 }
 
 /// "Today 09:12", "21 Nov 09:12".
@@ -2772,9 +2808,17 @@ mod tests {
         assert_eq!(p.item(2).unwrap().value, Value::Choice("Stable".into()));
         assert_eq!(
             p.len(),
-            4,
+            6,
             "the Updates app owns Check now and its downloads"
         );
+        assert_eq!(p.item(5).unwrap().act, Act::Run(Command::ZsCheck));
+        s.zs_version = "abc1234".into();
+        s.zs_latest = Some("def5678".into());
+        let p = build(&PageId::Updates, &s);
+        assert_eq!(p.item(5).unwrap().act, Act::Run(Command::ZsUpdate));
+        s.zs_latest = Some("abc1234".into());
+        let p = build(&PageId::Updates, &s);
+        assert_eq!(p.item(5).unwrap().label, "ZeroSpace is up to date");
         s.updates.packages.clear();
         s.updates.outcome = Outcome::Offline;
         s.updates.why = "No network".into();

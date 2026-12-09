@@ -1,0 +1,71 @@
+#!/bin/sh
+# ZeroSpace's system part, as root: programs, apps, services, the sandbox,
+# the boot splash and launcher swap. install.sh runs it with sudo; Settings'
+# ZeroSpace update runs it through gh0st-helper os-update.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here"
+[ "$(id -u)" = 0 ] || { echo "Run as root."; exit 1; }
+[ "$(uname -m)" = aarch64 ] || { echo "Run this on the CardputerZero."; exit 1; }
+
+echo "== Installing Gh0st programs"
+for b in bin/*; do install -m 755 "$b" "/usr/bin/$(basename "$b")"; done
+ln -sf gh0st /usr/bin/xdg-open
+ln -sf gh0st /usr/bin/gh0st-shell
+install -d /usr/libexec
+# pkexec runs the helper by this path: a hard link, not a symlink.
+ln -f /usr/bin/gh0st /usr/libexec/gh0st-helper
+
+echo "== Apps, palettes, services"
+install -d /usr/share/gh0st/applications /usr/share/gh0st/palettes
+install -m 644 applications/*.desktop /usr/share/gh0st/applications/
+for p in palettes/*.palette; do install -m 644 "$p" /usr/share/gh0st/palettes/; done
+install -m 644 keyring/gh0st-keyring.tmpfiles /usr/lib/tmpfiles.d/gh0st-keyring.conf
+install -m 644 -t /usr/lib/systemd/system update/*.service update/*.timer store/*.service deb/*.service
+install -m 644 update/gh0st-update.tmpfiles /usr/lib/tmpfiles.d/gh0st-update.conf
+install -m 644 store/gh0st-store.tmpfiles /usr/lib/tmpfiles.d/gh0st-store.conf
+install -m 644 deb/gh0st-deb.tmpfiles /usr/lib/tmpfiles.d/gh0st-deb.conf
+install -D -m 755 update/90-gh0st-update /usr/lib/NetworkManager/dispatcher.d/90-gh0st-update
+systemd-tmpfiles --create gh0st-keyring.conf gh0st-update.conf gh0st-store.conf gh0st-deb.conf
+
+echo "== Sandbox and sound rules (bubblewrap)"
+# Only when missing, so an update offline from apt still goes through.
+dpkg -s bubblewrap libspa-0.2-bluetooth >/dev/null 2>&1 ||
+    apt-get install -y --no-install-recommends bubblewrap libspa-0.2-bluetooth
+cp -r base/usr/. /usr/
+
+echo "== Your apps start outside the sandbox (Settings > Apps > Isolation)"
+# Root's file in a root-only folder, or the shell ignores it.
+tmp=$(mktemp)
+echo "# Apps outside the sandbox: Settings > Apps > Isolation." > "$tmp"
+for d in /usr/share/APPLaunch/applications/*.desktop; do
+    [ -e "$d" ] || continue
+    stem=$(basename "$d" .desktop)
+    case "$stem" in *[!A-Za-z0-9._+-]*|.*) continue ;; esac
+    echo "$stem" >> "$tmp"
+done
+install -d -m 755 -o root -g root /etc/gh0st
+install -m 644 -o root -g root "$tmp" /etc/gh0st/unsandboxed
+rm -f "$tmp"
+
+echo "== Keeping CardTerm working inside Gh0st's terminal"
+# CardTerm refuses to start inside another terminal unless told to.
+for d in /usr/share/APPLaunch/applications/*.desktop; do
+    [ -e "$d" ] || continue
+    grep -q '^Exec=[^ ]*cardterm\( \|$\)' "$d" || continue
+    grep -q -- '--force' "$d" && continue
+    [ -e "$d.gh0st-orig" ] || cp -p "$d" "$d.gh0st-orig"
+    sed -i 's|^\(Exec=[^ ]*cardterm\)\( .*\)\?$|\1 --force\2|' "$d"
+done
+
+echo "== Boot splash and launcher swap"
+install -D -m 644 systemd/APPLaunch-gh0st.conf /etc/systemd/user/APPLaunch.service.d/gh0st.conf
+install -D -m 644 systemd/fb_load-gh0st.conf /etc/systemd/system/fb_load.service.d/gh0st.conf
+install -D -m 644 systemd/user1000-gh0st.conf /etc/systemd/system/user@1000.service.d/gh0st.conf
+install -D -m 644 polkit/50-gh0st.rules /etc/polkit-1/rules.d/50-gh0st.rules
+install -D -m 644 polkit/org.gh0st.policy /usr/share/polkit-1/actions/org.gh0st.policy
+systemctl daemon-reload
+
+
+install -d /usr/share/zerospace
+install -m 644 VERSION /usr/share/zerospace/VERSION

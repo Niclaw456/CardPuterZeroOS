@@ -12,6 +12,7 @@ mod deb;
 mod drive;
 mod helper;
 mod open;
+mod osupdate;
 mod remote;
 mod store;
 mod update;

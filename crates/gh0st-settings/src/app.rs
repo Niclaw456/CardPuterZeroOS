@@ -29,6 +29,10 @@ use std::path::{Path, PathBuf};
 use gh0st_app::helper::{self, Outcome};
 
 const HELPER: &str = helper::PATH;
+/// ZeroSpace's rolling release, the one `gh0st-helper os-update` installs.
+const ZS_RELEASE: &str =
+    "https://github.com/Niclaw456/CardPuterZeroOS/releases/download/stock-test";
+const ZS_VERSION: &str = "/usr/share/zerospace/VERSION";
 /// Where journald looks for config, the folder that wins a shared file name
 /// first.
 const JOURNALD_DIRS: [&str; 4] = ["etc", "run", "usr/local/lib", "usr/lib"];
@@ -195,6 +199,10 @@ enum NetJob {
     HotspotQuery,
     /// `TS_QUERY`: Tailscale's state.
     Tailscale,
+    /// The newest ZeroSpace build's VERSION file on GitHub.
+    ZsLatest,
+    /// The shell restarting onto a new build.
+    ZsRestart,
     /// `iw dev wlan0 station dump`: who has joined the hotspot.
     Stations,
     /// The crop of a picture to the wallpaper.
@@ -547,6 +555,12 @@ impl Settings {
         }
         if matches!(id, PageId::Tailscale | PageId::TailscaleLogin) {
             self.run(cx, NetJob::Tailscale, &["sh", "-c", TS_QUERY]);
+        }
+        if id == PageId::Updates {
+            self.state.zs_version = std::fs::read_to_string(ZS_VERSION)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
         }
         if matches!(id, PageId::NetInfo | PageId::SavedWifi) {
             self.query_net(cx, false);
@@ -1216,6 +1230,35 @@ impl Settings {
             // The shell brings Updates up over Settings, and Settings back
             // when it closes.
             Command::OpenUpdates => cx.open("update"),
+            Command::ZsCheck => {
+                let url = format!("{ZS_RELEASE}/VERSION");
+                self.run(cx, NetJob::ZsLatest, &["curl", "-fsSL", "-m", "20", &url]);
+                cx.toast("Checking GitHub\u{2026}");
+            }
+            Command::ZsUpdate => {
+                let v = self.state.zs_latest.clone().unwrap_or_default();
+                self.ask(
+                    Dialog::Confirm {
+                        title: format!("Install ZeroSpace {v}?"),
+                        line: "Keep the charger in. Takes a few minutes.".into(),
+                        yes: "install",
+                        no: "cancel",
+                    },
+                    Ask::Confirm(c),
+                );
+            }
+            Command::ZsRestart => {
+                // Restarting the shell closes Settings too.
+                self.run(
+                    cx,
+                    NetJob::ZsRestart,
+                    &[
+                        "sh",
+                        "-c",
+                        "systemctl --user daemon-reload; systemctl --user restart APPLaunch.service",
+                    ],
+                );
+            }
             Command::Uninstall(file) => {
                 let name = self.app(&file).map(|a| a.name.clone()).unwrap_or_default();
                 self.ask(
@@ -1476,6 +1519,11 @@ impl Settings {
 
     fn answered(&mut self, mut text: String, ask: Ask, cx: &mut Cx) {
         match ask {
+            Ask::Confirm(Command::ZsUpdate) => {
+                self.helper(cx, &["os-update"], "ZeroSpace updated");
+                cx.toast("Downloading ZeroSpace\u{2026}");
+            }
+            Ask::Confirm(Command::ZsRestart) => self.run_command(Command::ZsRestart, cx),
             Ask::Confirm(Command::Restart) => {
                 self.helper(cx, &["power", "reboot"], "Restarting\u{2026}");
                 cx.toast("Restarting\u{2026}");
@@ -2533,6 +2581,21 @@ impl Settings {
                                 self.run(cx, NetJob::Tailscale, &["sh", "-c", TS_QUERY]);
                             }
                             Some("update-auto") => self.state.update_daily = Some(arg_on),
+                            Some("os-update") => {
+                                self.state.zs_version = std::fs::read_to_string(ZS_VERSION)
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .to_string();
+                                self.ask(
+                                    Dialog::Confirm {
+                                        title: "Restart ZeroSpace?".into(),
+                                        line: "The new build starts. Open apps close.".into(),
+                                        yes: "restart",
+                                        no: "later",
+                                    },
+                                    Ask::Confirm(Command::ZsRestart),
+                                );
+                            }
                             Some("update-channel") => {
                                 self.state.updates.channel = call.args[1].clone();
                             }
@@ -2695,6 +2758,13 @@ impl Settings {
                 st.hotspot.security = security;
             }
             NetJob::Tailscale => st.tailscale = Tailscale::parse(&out),
+            NetJob::ZsLatest => {
+                let v = out.trim();
+                // A short git sha, or nothing: never a web page.
+                let good =
+                    ok && (4..=40).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit());
+                st.zs_latest = Some(if good { v.to_string() } else { String::new() });
+            }
             NetJob::Stations if ok => st.hotspot.clients = Some(hotspot::stations(&out)),
             NetJob::Join { .. } => st.wifi_busy = None,
             NetJob::SysQuery => {

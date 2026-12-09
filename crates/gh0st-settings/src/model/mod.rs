@@ -208,6 +208,12 @@ pub enum Command {
     SetAppFolder(String, String),
     /// Uninstall the package behind app `.0`, after a confirm.
     Uninstall(String),
+    /// Read ZeroSpace's newest build number from GitHub.
+    ZsCheck,
+    /// Install that build, after a confirm (`gh0st-helper os-update`).
+    ZsUpdate,
+    /// Restart the shell onto a new build.
+    ZsRestart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

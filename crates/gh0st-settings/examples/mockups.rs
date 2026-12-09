@@ -301,6 +301,8 @@ fn sample_state() -> State {
         moving: None,
         updates: updates_state(),
         update_daily: Some(true),
+        zs_version: "3f2a9c1".into(),
+        zs_latest: Some("7b41e0d".into()),
         about: [
             ("Version", "ZeroSpace OS 0.1.0"),
             ("Build", "202611221438.2a760d9"),

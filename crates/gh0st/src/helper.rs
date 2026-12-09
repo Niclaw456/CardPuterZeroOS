@@ -6,6 +6,7 @@
 //!     gh0st-helper ssh on|off                    password
 //!     gh0st-helper ssh-keys on|off               password
 //!     gh0st-helper tailscale on|off              password
+//!     gh0st-helper os-update                     password
 //!     gh0st-helper gpu-mem 16|32|64|96|128|192|256   password, restart
 //!     gh0st-helper regdom XX                     password, restart
 //!     gh0st-helper cpu balanced|power-saver|performance   password
@@ -141,6 +142,8 @@ pub enum Verb {
     SshKeys(bool),
     /// Tailscale up or down (`remote.rs`).
     Tailscale(bool),
+    /// ZeroSpace's newest bundle from GitHub (`osupdate.rs`).
+    OsUpdate,
     GpuMem(u32),
     Regdom(String),
     Cpu(CpuMode),
@@ -217,6 +220,7 @@ impl Verb {
             | Verb::Ssh(_)
             | Verb::SshKeys(_)
             | Verb::Tailscale(_)
+            | Verb::OsUpdate
             | Verb::GpuMem(_)
             | Verb::Regdom(_)
             | Verb::Cpu(_)
@@ -316,6 +320,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["ssh", s] => Verb::Ssh(on(s)?),
         ["ssh-keys", s] => Verb::SshKeys(on(s)?),
         ["tailscale", s] => Verb::Tailscale(on(s)?),
+        ["os-update"] => Verb::OsUpdate,
         ["gpu-mem", n] => Verb::GpuMem(*sysconf::GPU_MEMS.iter().find(|m| m.to_string() == *n)?),
         ["regdom", cc] if cc.len() == 2 && cc.bytes().all(|b| b.is_ascii_uppercase()) => {
             Verb::Regdom(cc.to_string())
@@ -1214,6 +1219,7 @@ fn act(v: Verb) -> Result<(), String> {
         }
         Verb::SshKeys(on) => crate::remote::ssh_keys(on, caller_home().as_deref()),
         Verb::Tailscale(on) => crate::remote::tailscale(on, caller_name().as_deref()),
+        Verb::OsUpdate => crate::osupdate::update(),
         Verb::GpuMem(mb) => write_boot(&sysconf::boot_dir().join(sysconf::CONFIG), |t| {
             sysconf::set_gpu_mem(t, mb)
         }),
