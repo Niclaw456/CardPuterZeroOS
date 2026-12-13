@@ -1,141 +1,122 @@
 <div align="center">
 
-# 👻 Gh0st OS
+# 🚀 ZeroSpace OS
 
-**A lean, private OS for the M5Stack CardputerZero.**
-Faster than stock, private by default, and every CardputerZero app still runs.
+**A fast, private home screen and app set for the M5Stack CardputerZero.**
+It runs on M5's official system, so every CardputerZero app still works.
 
-[⬇️ Download v0.6.0 beta](https://github.com/therezor/CardPuterZeroOS/releases/tag/v0.6.0) ·
-[⚡ Flash in 5 minutes](#-flash-it) ·
-[🧪 Tester notes](docs/beta.md) ·
-[📝 Changelog](CHANGELOG.md)
-
-<img src="docs/screenshots/home.png" width="640" alt="The Gh0st OS home screen on a CardputerZero">
+[⬇️ Download the image](https://github.com/Niclaw456/CardPuterZeroOS/releases/tag/zerospace-image) ·
+[⚡ Flash it](#-flash-it) ·
+[🔁 Install on a running device](#-install-on-a-device-you-already-use) ·
+[🔄 Updates](#-updates)
 
 </div>
 
+ZeroSpace OS is a fork of [Gh0st OS](https://github.com/therezor/CardPuterZeroOS)
+by [therezor](https://github.com/therezor). Gh0st OS ships a whole Debian
+image of its own. ZeroSpace takes Gh0st's Rust shell and apps and installs
+them on top of **M5's official CardputerZero system**, then adds the
+features of Grid Home and the ZeroSpace Launcher, a rocket for its mark and
+a space look.
+
 ## ✨ What you get
 
-<img src="docs/screenshots/lock.png" width="400" alt="The lock screen over the Aurora wallpaper"> <img src="docs/screenshots/switcher.png" width="400" alt="The app switcher">
+Everything Gh0st OS gives you: the 320x170 home screen with search, pins and
+folders, the app switcher (Fn+K), a real lock screen, Store, Camera, Files,
+Text, Media, Keyboard, Keyring, a terminal with tabs, Bluetooth audio, a
+sandbox for every app and the mouse. The [Gh0st OS README](https://github.com/therezor/CardPuterZeroOS#readme)
+describes each.
 
-🎨 **A look made for 320x170.** Small text is Terminus, a pixel font that stays
-sharp on the panel. Icons sit on coloured tiles, and each action sits right
-above the key that runs it. Pick a wallpaper (Aurora, Contour or your own
-photo) and a palette: Mint, Nord, Paper, Catppuccin, Dracula, Gruvbox, Rosé
-Pine, Solarized, Tokyo Night, or [your own](docs/design.md#custom-colour-schemes).
+ZeroSpace adds:
 
-🔀 **Jump between apps.** Fn+K pauses the app in front and shows every open
-app with the memory it uses. Go back to one where you left it, or close it.
+🚀 **ZeroSpace branding.** A rocket on the boot splash, the bar, the switcher
+and setup. The name reads ZeroSpace OS everywhere you see it.
 
-🔍 **Find any app in a keystroke.** Press S and type. Pin favourites with P.
-Group apps in folders. Show home as a grid, a list or a row.
+🌌 **A space look.** The NOVA palette (teal and cream on brown), a Space
+wallpaper with stars and a ringed planet, and a font choice in Settings >
+Appearance: Inter, or Pixel for Terminus everywhere.
 
-🔒 **A real lock screen.** Your password, the time large over your wallpaper,
-and how many notifications wait, but never what they say. Keys pressed in a
-pocket can't unlock it, because it takes Tab and then Enter.
+⚙️ **More in Settings.**
+- **Updates > Check GitHub:** installs the newest ZeroSpace from this repo
+  in one press. See [Updates](#-updates).
+- **USB and ports:** Auto-mount drives, USB power saving, and on/off
+  switches for the 5 V on the Grove port and the 14-pin header. Each switch
+  stays set after a restart.
+- **Default apps:** pick the app that opens text, pictures, video, music
+  and folders. Terminal is a choice for folders, and opens a terminal in
+  the folder.
+- **Tailscale:** its own page.
+- **SSH:** a keys-only switch.
+- **Wi-Fi:** a network to join first.
+- **Bluetooth:** a device that connects first when Bluetooth turns on.
+- **Sound:** Mic boost and Mic level.
+- **Apps:** uninstall an app from here.
+- **Esc:** how long to hold Esc to close an app (from 0.5 s), and a
+  terminal option that gives Esc to the program inside.
 
-🛍️ **A better Store.** The same CardputerZero apps as M5's Store, read
-straight from its catalog. Browse by category, search, and install,
-update or remove with real progress. It sends no account and no device ID.
+🏠 **Home touches.** Alt+Tab switches apps. Move tiles by hand. A name too long
+for its tile slides so you can read it. Notices too long for one line wrap
+to two.
 
-📷 **A new Camera.** Photos and video with zoom, exposure, a grid, a timer and
-a shutter sound, on the CardputerZero's camera.
+⚡ **Lighter boot and more free RAM.** No M5 logo or boot delay, gpu_mem 64,
+no Plymouth splash, and the shell doesn't wait for Wi-Fi. The HDMI desktop
+starts only with a screen plugged in. Services the shell doesn't need start
+only when something asks for them.
 
-📁 **Files.** One pane with two sides, archives that open as folders, USB
-drives, and SFTP, FTP and WebDAV servers with their passwords in the
-keyring. Enter opens a file in the app for its type; O offers the others.
-
-📝 **Text.** A code and text editor that opens files of any size, colours
-the common languages, finds and replaces, holds four files at once, and
-brings back unsaved edits after a crash.
-
-🖼️ **Media.** Pictures, video and music in one app. Music plays on behind
-other apps, with Pause and Next in its notification.
-
-🎧 **Bluetooth audio.** Pair headphones and speakers in Settings. They
-connect again when Bluetooth comes back on.
-
-⌨️ **Keyboard.** The CardputerZero as a keyboard, mouse and media remote for
-a computer or phone, over Bluetooth or a USB cable.
-
-🔑 **Keyring.** Passwords for servers and apps, locked with your login
-password. An app asks before it reads one.
-
-🛡️ **Apps kept apart.** Every app runs in a sandbox of its own. It can't
-read your SSH keys or passwords, change what your terminal runs, or see
-other apps. Take its network, camera or microphone away in Settings, app
-by app.
-
-📋 **Apps that work together.** Copy and paste between apps, open any file
-in its app, and a file chooser for apps that ask for one. Apps that use the
-standard desktop portal get it too.
-
-🔊 **System sounds.** Soft ticks and chimes as you move, choose and unlock.
-Settings turns them off.
-
-⚙️ **Settings, a terminal and Updates, built in.** Wi-Fi, a Wi-Fi hotspot with
-a QR code, Bluetooth, display, sound, look, time zone, SSH and logs, all from
-the keyboard. The terminal has tabs, zoom and searchable history.
-
-🔄 **Updates over the air.** The device checks once a day, tells you what it
-found, and installs only when you say so. Your files and settings stay.
-
-🖱️ **Mouse.** Plug in a USB mouse and click, drag and scroll anywhere.
-
-📺 **A desktop on your TV.** Tiled windows, light apps and your device apps
-on HDMI. It uses no memory until you open it. A work in progress.
-
-🧩 **Your apps keep working.** CardputerZero apps install and launch the way
-they always have. Hold Esc 3 s to close any app, ours or theirs. With a
-mouse, hold its middle button: over their apps, any button.
-
-<img src="docs/screenshots/settings.png" width="400" alt="Settings: the network, camera and microphone switches for one app"> <img src="docs/screenshots/store.png" width="400" alt="The Store">
-
-<img src="docs/screenshots/camera.png" width="400" alt="The Camera app"> <img src="docs/screenshots/paper.png" width="400" alt="Home in the Paper palette">
-
-## 📊 Compared with stock
-
-Measured on a CardputerZero. Stock is the M5Stack image with APPLaunch 0.6.105.
-
-| | Stock | Gh0st OS |
-|---|---|---|
-| 🧠 Launcher memory | ❌ 9.6 MB | ✅ 2.1 MB |
-| 💤 Launcher CPU, one idle minute | ❌ 5,430 ms | ✅ 0 to 10 ms |
-| ⏰ Launcher wakeups, one idle minute | ❌ 35,026 | ✅ 12 to 24 |
-| 🧵 Launcher threads | ❌ 14 | ✅ 1 |
-| 🖥️ Full-screen redraws | ❌ 40 fps, tearing | ✅ 50.8 fps, no tearing |
-| 💾 RAM used at idle | ❌ 216 MB, plus 93 MB in swap | ✅ About 140 MB, no swap |
-| 🔋 Battery current, screen off | ❌ 305 mA, no saver | ✅ 212 mA with USB power saving |
-| 🛡️ Apps | ❌ Each can read every file and every other app | ✅ Each in a sandbox; network, camera and mic per app |
-| 🔐 SSH | ❌ On by default | ✅ Off until you turn it on |
-| 📝 Logs | ❌ Kept on the SD card | ✅ Off until you turn them on |
-| 📡 Name on the network | ❌ Announced over mDNS, sent when joining | ✅ Not announced, not sent |
-| 🔄 Updates | ❌ Checks run on timers | ✅ Once a day, asks before it installs |
-| 🧩 CardputerZero apps | ✅ Yes | ✅ Yes |
-
-The sources for each number are in [docs/hardware-facts.md](docs/hardware-facts.md).
+🧩 **Your apps keep working.** M5's own apps start outside the sandbox, as
+they did on stock. `gh0st-helper deb-install` installs a `.deb` for an app
+outside its sandbox. `zerospace/tools/compat_check.py` checks an app folder,
+`.deb` or `.desktop` file before you put it on the device.
 
 ## ⚡ Flash it
 
-You need a CardputerZero, a genuine microSD card of 8 GB or more, and
-[Raspberry Pi Imager](https://www.raspberrypi.com/software/) 2.0.2 or later.
+You need a CardputerZero, a microSD card of 8 GB or more, and
+[Raspberry Pi Imager](https://www.raspberrypi.com/software/) or M5 Imager.
 Flashing erases the card.
 
-1. ⬇️ From the [v0.6.0 release](https://github.com/therezor/CardPuterZeroOS/releases/tag/v0.6.0),
-   download `gh0st-release-DATE.img.xz`.
-2. 🍓 In Imager, pick **Raspberry Pi Zero 2 W** as the device, then
-   **Use custom** as the OS, and choose the `.img.xz`. Don't unpack it.
+1. ⬇️ From the [ZeroSpace OS image release](https://github.com/Niclaw456/CardPuterZeroOS/releases/tag/zerospace-image),
+   download `zerospace-os-DATE.img.xz`. If it comes in parts
+   (`.xz.001`, `.002`), download them all and open `.001` with 7-Zip to join
+   them.
+2. 🍓 In Raspberry Pi Imager, pick **Raspberry Pi Zero 2 W** as the device,
+   then **Use custom** as the OS, and choose the `.img.xz`. Don't unpack it.
 3. 💳 Pick the microSD card as the storage. Check its size, because Imager
    erases what you pick.
-4. 🚫 When Imager offers OS customisation, answer **No**. Setup on the device
-   does that job.
-5. ✍️ Write, and let Imager verify.
-6. 🔌 Put the card in the CardputerZero and power it on.
+4. ✍️ When Imager offers OS customisation, set your user name, password and
+   Wi-Fi there. ZeroSpace is built on M5's image, which reads them on first
+   boot.
+5. ✅ Write, and let Imager verify.
+6. 🔌 Put the card in the CardputerZero and power it on. The first boot
+   grows the card and takes a little longer.
 
-Setup starts within about 15 seconds. It teaches the keys in nine short
-lessons (6 skips them), then asks for your country, time zone, privacy
-choices, Wi-Fi, account and look. The full walk-through, checksums and known
-issues are in the [tester notes](docs/beta.md).
+Each release lists the M5 image it was built from and the ZeroSpace version
+inside it.
+
+## 🔁 Install on a device you already use
+
+On a CardputerZero running M5's official system, in its terminal:
+
+```sh
+cd /tmp && rm -rf zs && mkdir zs && cd zs
+curl -LO https://github.com/Niclaw456/CardPuterZeroOS/releases/download/stock-test/zerospace-stock-test.tar.gz
+tar xzf zerospace-stock-test.tar.gz && cd zerospace-stock-test && ./install.sh
+```
+
+`./trim.sh` adds the boot and RAM changes. `./rollback.sh` puts M5's
+launcher back.
+
+## 🔄 Updates
+
+- **ZeroSpace:** Settings > Updates > **Check GitHub**. It compares your
+  build with the newest one here and offers **Install ZeroSpace update**.
+  Install asks for your password, downloads the bundle, checks it, installs
+  it, then offers to restart ZeroSpace. It keeps going if you close Settings.
+- **The system:** the same Updates page installs Debian, Raspberry Pi and
+  M5Stack updates from the servers M5's system already uses.
+
+Every push to the `zerospace` branch rebuilds the update bundle (the
+`stock-test` release). The image rebuilds from that same bundle, so a fresh
+card and an updated device run the same build.
 
 ## ⌨️ Keys
 
@@ -146,57 +127,58 @@ issues are in the [tester notes](docs/beta.md).
 | F, Z, X, C or the Fn arrows | Move |
 | S | Search |
 | Fn+H | Help for the screen in front |
-| Fn+K | Switch apps |
+| Fn+K or Alt+Tab | Switch apps |
 | Hold Esc | Close the app in front |
 | Hold Tab | Lock |
 | Tab, then Enter | Unlock |
 
-The brightness, volume, mute and screenshot keys work everywhere, over apps
-too.
-
 ## 🚧 Status
 
-**v0.6.0 is a beta.** It runs every day on our test device, but it can
-still break. Apps built on SDK v1 keep working. To report a bug,
-open an issue with the Build from Settings > About. The
-[tester notes](docs/beta.md) list what else to include.
+ZeroSpace OS is a work in progress. It runs on our test device, but it can
+still break. Some newer pieces are checked in tests, not yet on a device.
+To report a bug, open an issue with the build from Settings > Updates.
 
 ## 🛠️ For developers
 
-Gh0st OS is Debian 13, built from pinned inputs in a container
-([docs/image-build.md](docs/image-build.md)). The shell, Settings, the
-terminal, the Store app, Updates, Camera, Files, Text, Media, Keyboard and
-Keyring are Rust. Each is a static binary of 1 to 2 MB with its fonts and
-icons built in, and each runs one thread with one `poll` loop. Camera and
-Media decode in small C++ helpers, so a bad file can't take the app down.
+| Branch | What |
+|---|---|
+| `zerospace` | ZeroSpace OS. All our work is here. |
+| `main` | Gh0st OS from upstream, with updates from this fork's apt repo. |
+
+Our files live in [`zerospace/`](https://github.com/Niclaw456/CardPuterZeroOS/tree/zerospace/zerospace).
+Every change to an upstream file is listed in
+[`zerospace/docs/CHANGES.md`](https://github.com/Niclaw456/CardPuterZeroOS/blob/zerospace/zerospace/docs/CHANGES.md),
+so upstream merges stay easy.
+
+| Workflow | Builds |
+|---|---|
+| `stock-bundle` | The update bundle, release `stock-test` |
+| `zerospace-image` | The flashable image, release `zerospace-image` |
+| `os` | Upstream's Gh0st OS image, from `main` |
 
 ```sh
 cargo test --workspace
 cargo build --release --target aarch64-unknown-linux-musl   # static, no cross compiler
 cargo run -p gh0st -- shell --sim DIR                       # the shell on any host
-GH0ST_HOST=<user>@<device> scripts/deploy.sh                # install on a device
+python3 zerospace/tools/compat_check.py path/to/app         # will an app run?
 ```
 
-- 📘 [docs/sdk.md](docs/sdk.md): write an app with SDK v1, in Rust, or
-  [C and C++](docs/sdk-c.md) or [Python](docs/sdk-python.md).
-- 🎨 [docs/design.md](docs/design.md): the design system.
-- 📦 [docs/apps.md](docs/apps.md): what the shell gives any app.
-- 🧩 [skills/gh0st-app](skills/gh0st-app): build an app for stock and Gh0st, in any language. A drop-in skill for AI agents too.
-- 🔄 [docs/updates.md](docs/updates.md): the update engine and the apt repo.
-- 🖥️ [docs/panel-driver.md](docs/panel-driver.md): how a frame reaches the panel.
-- 🤝 [CONTRIBUTING.md](CONTRIBUTING.md): send a pull request (to `dev`).
+Gh0st's developer docs apply unchanged: [docs/sdk.md](docs/sdk.md) to write
+an app, [docs/design.md](docs/design.md) for the design system and
+[docs/updates.md](docs/updates.md) for updates.
+
+## 🙏 Credits
+
+ZeroSpace OS stands on [Gh0st OS](https://github.com/therezor/CardPuterZeroOS)
+by [therezor](https://github.com/therezor): the shell, the apps, the SDK and
+the panel driver work are theirs. The base system is M5Stack's official
+CardputerZero image.
 
 ## 📜 Licenses
 
 The Rust code is MIT, see [LICENSE](LICENSE). The panel driver is GPL-2.0,
 from M5Stack and Noralf Trønnes. Inter, JetBrains Mono and Terminus are under
-the SIL Open Font License, and the Lucide icons under ISC. The mark is the
-Tabler "components" icon, MIT. The terminal's icons are a subset of Symbols
-Nerd Font, MIT, whose icon sets keep their own licences: CC BY 4.0, MIT,
-Apache-2.0, OFL and the Unlicense
-([assets/fonts/nerd/README.md](assets/fonts/nerd/README.md)).
-
-An app built on the SDK may have any licence. It ships
-[crates/gh0st-app/NOTICES.txt](crates/gh0st-app/NOTICES.txt), the
-licences of what the SDK builds into it ([docs/sdk.md](docs/sdk.md),
-Licences).
+the SIL Open Font License, and the Lucide icons, the rocket mark included,
+under ISC. The terminal's icons are a subset of Symbols Nerd Font, MIT,
+whose icon sets keep their own licences: CC BY 4.0, MIT, Apache-2.0, OFL and
+the Unlicense ([assets/fonts/nerd/README.md](assets/fonts/nerd/README.md)).
