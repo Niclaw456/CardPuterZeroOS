@@ -30,6 +30,7 @@ mount "${loop}p1" /mnt/zs/boot/firmware
 for d in dev dev/pts proc sys; do mount --bind "/$d" "/mnt/zs/$d"; done
 mkdir -p /mnt/zs/tmp/zs
 tar xzf "$bundle" -C /mnt/zs/tmp/zs --strip-components=1
+cat /mnt/zs/tmp/zs/VERSION > zerospace-version.txt 2>/dev/null || echo dev > zerospace-version.txt
 cp "$here/customize.sh" /mnt/zs/tmp/zs/customize.sh
 mv /mnt/zs/etc/resolv.conf /mnt/zs/etc/resolv.conf.zs 2>/dev/null || true
 cp /etc/resolv.conf /mnt/zs/etc/resolv.conf

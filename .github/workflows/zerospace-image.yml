@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Room on the disk
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
@@ -28,10 +30,33 @@ jobs:
           df -h /
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -y -q jq xz-utils parted e2fsprogs udev
+      # The image takes the bundle built from the newest commit that
+      # changes it. stock-bundle starts this workflow when it publishes; a
+      # run that starts first waits for that bundle, so it never packs an
+      # older one.
       - name: The ZeroSpace bundle
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download stock-test -p zerospace-stock-test.tar.gz -D "$RUNNER_TEMP"
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          want=$(git log -1 --format=%H -- zerospace/stock crates packaging Cargo.lock rust-toolchain.toml .github/workflows/stock-bundle.yml)
+          echo "Bundle wanted from $want"
+          for i in $(seq 1 90); do
+            rm -f "$RUNNER_TEMP/VERSION"
+            gh release download stock-test -p VERSION -D "$RUNNER_TEMP" 2>/dev/null || true
+            have=$(cat "$RUNNER_TEMP/VERSION" 2>/dev/null || true)
+            if [ -n "$have" ] && [ "$(git rev-parse "$have^{commit}" 2>/dev/null)" = "$want" ]; then
+              break
+            fi
+            echo "stock-test has '${have:-nothing}', waiting for the bundle from $want"
+            [ "$i" = 90 ] && { echo "The bundle never caught up."; exit 1; }
+            sleep 60
+          done
+          gh release download stock-test -p 'zerospace-stock-test.tar.gz*' -D "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && sha256sum -c zerospace-stock-test.tar.gz.sha256)
+          echo "== Bundle $have"
+          tar tzvf "$RUNNER_TEMP/zerospace-stock-test.tar.gz"
       - name: Build
         run: |
           sudo zerospace/image/build.sh "$RUNNER_TEMP/zerospace-stock-test.tar.gz" "$RUNNER_TEMP/out"
@@ -46,6 +71,7 @@ jobs:
           cat > notes.md <<NOTES
           ZeroSpace OS: the official M5 CardputerZero system with the ZeroSpace shell, boot splash and apps.
           Built from: $base
+          ZeroSpace version: $(cat work/zerospace-version.txt)
 
           Download the .img.xz and flash it with M5 Imager or Raspberry Pi Imager ("Use custom").
           Set your user name, password and Wi-Fi there.

@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: stock-bundle
@@ -78,3 +79,10 @@ jobs:
           gh release create stock-test zerospace-stock-test.tar.gz zerospace-stock-test.tar.gz.sha256 VERSION \
             --prerelease --target "$GITHUB_SHA" --title "ZeroSpace stock test" \
             --notes "Gh0st shell and apps for the official M5 system. On the device: tar xzf, then ./install.sh. Undo: ./rollback.sh."
+      # The flashable image packs this bundle, so it rebuilds with it.
+      - name: Rebuild the ZeroSpace OS image
+        if: github.ref_name == 'zerospace'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run zerospace-image.yml --ref zerospace
