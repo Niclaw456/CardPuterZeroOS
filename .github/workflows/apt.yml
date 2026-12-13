@@ -37,7 +37,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SITE: https://therezor.github.io/CardPuterZeroOS/apt
+  SITE: https://niclaw456.github.io/CardPuterZeroOS/apt
 
 jobs:
   publish:
