@@ -38,6 +38,28 @@ jobs:
           cargo build --release --target aarch64-unknown-linux-musl
           -p gh0st -p gh0st-settings -p gh0st-term -p gh0st-update -p gh0st-store
           -p gh0st-keyring -p gh0st-files -p gh0st-text -p gh0st-keyboard -p gh0st-desktop
+          -p gh0st-camera
+      # gh0st-camd is C++ against libcamera, which has no stable ABI: build it
+      # on the device's own Debian (trixie) with Raspberry Pi's libcamera.
+      # A failure leaves the camera out of the bundle, not the update.
+      - name: Camera helper
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:trixie bash -euxc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends curl gnupg ca-certificates
+            curl -fsSL https://archive.raspberrypi.com/debian/raspberrypi.gpg.key |
+              gpg --dearmor -o /usr/share/keyrings/rpi.gpg
+            echo "deb [signed-by=/usr/share/keyrings/rpi.gpg] http://archive.raspberrypi.com/debian trixie main" \
+              > /etc/apt/sources.list.d/rpi.list
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends g++ make pkg-config libcamera-dev \
+              libjpeg62-turbo-dev libavformat-dev libavcodec-dev libswscale-dev \
+              libswresample-dev libavutil-dev libpulse-dev
+            make -C crates/gh0st-camera/camd O=/src/camd-out -j4 \
+              CAM_CFLAGS="$(pkg-config --cflags libcamera)" CAM_LIBS="$(pkg-config --libs libcamera)"
+            dpkg-query -W -f "\${Version}\n" libcamera-dev > /src/camd-out/libcamera.version
+            chown -R "$(stat -c %u /src)" /src/camd-out'
       - name: Pack
         run: |
           set -eu
@@ -51,6 +73,11 @@ jobs:
           cp packaging/applications/{keyring,keyboard,files,text,store,settings,terminal,update,desktop}.desktop "$b/applications/"
           cp packaging/palettes/*.palette "$b/palettes/"
           install -D -m 644 -t "$b/fonts" assets/fonts/Inter.ttf assets/fonts/JetBrainsMono.ttf
+          if [ -x camd-out/gh0st-camd ]; then
+            install -D -m 755 -t "$b/camera" camd-out/gh0st-camd "$out/gh0st-camera"
+            install -m 644 -t "$b/camera" camd-out/libcamera.version packaging/applications/camera.desktop \
+              crates/gh0st-camera/camd/vc4.yaml crates/gh0st-camera/camd/vc4-photo.yaml
+          fi
           install -D -m 644 -t "$b/term-web" packaging/term-web/*
           install -D -m 644 -t "$b/term-web" packaging/systemd/term-web/gh0st-term-web.service
           cp -r packaging/systemd/update packaging/systemd/store packaging/systemd/deb packaging/systemd/keyring "$b/"
@@ -68,7 +95,7 @@ jobs:
                    lib/systemd/user/pipewire-pulse.socket.d/gh0st.conf; do
             install -D -m 644 "$src/$f" "$b/base/usr/$f"
           done
-          install -m 755 zerospace/stock/install.sh zerospace/stock/install-system.sh zerospace/stock/desktop.sh zerospace/stock/rollback.sh zerospace/stock/trim.sh "$b/"
+          install -m 755 zerospace/stock/install.sh zerospace/stock/install-system.sh zerospace/stock/desktop.sh zerospace/stock/camera.sh zerospace/stock/rollback.sh zerospace/stock/trim.sh "$b/"
           git rev-parse --short HEAD > "$b/VERSION"
           tar czf "$b.tar.gz" "$b"
           sha256sum "$b.tar.gz" > "$b.tar.gz.sha256"

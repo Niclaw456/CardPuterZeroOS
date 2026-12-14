@@ -18,6 +18,7 @@ sudo rm -f /etc/systemd/user/APPLaunch.service.d/gh0st.conf \
     /usr/lib/systemd/user/pipewire-pulse.socket.d/gh0st.conf \
     /etc/gh0st/unsandboxed
 sudo sh "$(dirname "$0")/desktop.sh" undo
+sudo sh "$(dirname "$0")/camera.sh" undo
 sudo systemctl daemon-reload
 
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"

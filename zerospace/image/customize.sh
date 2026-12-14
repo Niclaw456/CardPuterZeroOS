@@ -70,6 +70,7 @@ install -D -m 644 polkit/org.gh0st.policy /usr/share/polkit-1/actions/org.gh0st.
 
 echo "== Boot and RAM"
 sh ./desktop.sh
+sh ./camera.sh
 {
     echo "# systemd's unit without network.target: the shell doesn't wait for Wi-Fi."
     sed '/^After=/s/ network\.target//' /usr/lib/systemd/system/systemd-user-sessions.service
