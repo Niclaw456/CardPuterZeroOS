@@ -1,0 +1,42 @@
+# Kali's rootfs on our own release, so a ZeroSpace device fetches it from
+# this repo: upstream's tarball, checked against os/kali/rootfs's SHA-256
+# and published as kali-<date> here. zerospace/stock packs the manifest
+# with this repo's URL (docs/kali.md, Trust).
+name: kali-mirror
+
+on:
+  push:
+    branches: [zerospace]
+    paths: [os/kali/rootfs, .github/workflows/kali-mirror.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          f=os/kali/rootfs
+          date=$(awk '$1 == "date" {print $2}' "$f")
+          url=$(awk '$1 == "url" {print $2}' "$f")
+          sum=$(awk '$1 == "sha256" {print $2}' "$f")
+          name=$(basename "$url")
+          tag=kali-$date
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is here already"
+            exit 0
+          fi
+          curl -fsSL --retry 3 -o "$name" "$url"
+          echo "$sum  $name" | sha256sum -c -
+          gh release create "$tag" "$name" --prerelease --latest=false \
+            --title "Kali rootfs $date" \
+            --notes "Kali Linux's rootfs for gh0st kali install, mirrored from Gh0st OS and checked against os/kali/rootfs (sha256 $sum)."

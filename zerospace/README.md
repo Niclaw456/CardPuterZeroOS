@@ -60,8 +60,8 @@ NOVA palette, Tailscale, Bluetooth and Wi-Fi order, microphone pages, SSH
 keys only, Alt+Tab, the Space look and pixel font, moving apps, uninstall,
 Esc hold, keyring at start, port power, default apps, the HDMI desktop and
 mirror, the Terminal's copy bank and phone page, the camera with film looks,
-time-lapse and looks on shots already taken, updates from GitHub, and the
-image.
+time-lapse and looks on shots already taken, updates from GitHub, the
+image, Gh0st OS v0.7.1 merged in, and Kali Linux beside the OS.
 
 ## Next
 

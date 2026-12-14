@@ -77,6 +77,7 @@ systemctl daemon-reload
 
 sh ./desktop.sh
 sh ./camera.sh
+sh ./kali.sh
 
 install -d /usr/share/zerospace
 install -m 644 VERSION /usr/share/zerospace/VERSION

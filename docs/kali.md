@@ -168,6 +168,16 @@ packages: a new rootfs is for new installs.
 
 `gh0st-kali` builds only once `os/kali/rootfs` exists.
 
+## On ZeroSpace
+
+ZeroSpace runs on M5's system, which has no Gh0st apt repo, so there is
+no `gh0st-kali` package. `zerospace/stock/kali.sh` puts its files in
+place from the bundle instead, and `install` finds the manifest there. The
+manifest names this fork's own release: `kali-mirror.yml` copies the
+tarball from Gh0st OS's release, checks it against `os/kali/rootfs`'s
+SHA-256, and publishes it as `kali-<date>` here. `remove` deletes the
+rootfs; the files `kali.sh` put in place stay, for a later install.
+
 ## Remove
 
 `gh0st kali remove` refuses while a session or a Network tool runs (a

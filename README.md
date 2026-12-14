@@ -57,6 +57,15 @@ video. 25 film looks, 17 of them in the spirit of Fujifilm's (Provia,
 Velvia, Classic Chrome, Acros and more). Time-lapse. In the gallery, try
 any look on a photo or video you already took and save a copy with it.
 
+🐉 **Kali Linux beside the OS.** `gh0st kali install` in the Terminal
+fetches it (about 65 MB) from this repo's release, and its tile opens a
+root shell. Kali's network tools (nmap, tcpdump, aircrack-ng and more)
+install inside it with apt; an app can use them once you allow it in
+Settings > Apps. It costs disk only, and never touches M5's system.
+
+🎵 **Media keys.** A headset's buttons and Fn+Q, W and E play, pause and
+skip, with the screen dark too.
+
 🛍️ **Store, Files, Text, Media, Keyboard, Keyring** from Gh0st OS: M5's
 app catalog, a two-sided file manager with servers, a code editor, a media
 player, the device as a keyboard for a computer, and a password safe.
