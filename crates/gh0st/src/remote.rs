@@ -65,7 +65,9 @@ pub fn tailscale(on: bool, user: Option<&str>) -> Result<(), String> {
         return Err("Tailscale isn't installed".into());
     }
     if !on {
-        return status(&["tailscale", "down"]);
+        // Down alone leaves tailscaled running, about 40 MB: stop it too.
+        status(&["tailscale", "down"])?;
+        return status(&["systemctl", "disable", "--now", "tailscaled"]);
     }
     let _ = status(&["systemctl", "enable", "--now", "tailscaled"]);
     let op = user.map(|u| format!("--operator={u}"));
