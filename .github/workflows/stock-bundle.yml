@@ -37,7 +37,7 @@ jobs:
         run: >
           cargo build --release --target aarch64-unknown-linux-musl
           -p gh0st -p gh0st-settings -p gh0st-term -p gh0st-update -p gh0st-store
-          -p gh0st-keyring -p gh0st-files -p gh0st-text -p gh0st-keyboard
+          -p gh0st-keyring -p gh0st-files -p gh0st-text -p gh0st-keyboard -p gh0st-desktop
       - name: Pack
         run: |
           set -eu
@@ -45,11 +45,12 @@ jobs:
           out=target/aarch64-unknown-linux-musl/release
           rm -rf "$b" && mkdir -p "$b"/{bin,applications,palettes,systemd,polkit}
           for n in gh0st gh0st-settings gh0st-term gh0st-update gh0st-store \
-                   gh0st-keyring gh0st-files gh0st-text gh0st-keyboard; do
+                   gh0st-keyring gh0st-files gh0st-text gh0st-keyboard gh0st-desktop; do
             cp "$out/$n" "$b/bin/"
           done
-          cp packaging/applications/{keyring,keyboard,files,text,store,settings,terminal,update}.desktop "$b/applications/"
+          cp packaging/applications/{keyring,keyboard,files,text,store,settings,terminal,update,desktop}.desktop "$b/applications/"
           cp packaging/palettes/*.palette "$b/palettes/"
+          install -D -m 644 -t "$b/fonts" assets/fonts/Inter.ttf assets/fonts/JetBrainsMono.ttf
           cp -r packaging/systemd/update packaging/systemd/store packaging/systemd/deb packaging/systemd/keyring "$b/"
           cp packaging/systemd/APPLaunch.service.d/gh0st.conf "$b/systemd/APPLaunch-gh0st.conf"
           cp packaging/systemd/fb_load.service.d/gh0st.conf "$b/systemd/fb_load-gh0st.conf"
@@ -65,7 +66,7 @@ jobs:
                    lib/systemd/user/pipewire-pulse.socket.d/gh0st.conf; do
             install -D -m 644 "$src/$f" "$b/base/usr/$f"
           done
-          install -m 755 zerospace/stock/install.sh zerospace/stock/install-system.sh zerospace/stock/rollback.sh zerospace/stock/trim.sh "$b/"
+          install -m 755 zerospace/stock/install.sh zerospace/stock/install-system.sh zerospace/stock/desktop.sh zerospace/stock/rollback.sh zerospace/stock/trim.sh "$b/"
           git rev-parse --short HEAD > "$b/VERSION"
           tar czf "$b.tar.gz" "$b"
           sha256sum "$b.tar.gz" > "$b.tar.gz.sha256"

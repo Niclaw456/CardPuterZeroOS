@@ -67,5 +67,7 @@ install -D -m 644 polkit/org.gh0st.policy /usr/share/polkit-1/actions/org.gh0st.
 systemctl daemon-reload
 
 
+sh ./desktop.sh
+
 install -d /usr/share/zerospace
 install -m 644 VERSION /usr/share/zerospace/VERSION

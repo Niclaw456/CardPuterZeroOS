@@ -64,11 +64,7 @@ install -D -m 644 polkit/50-gh0st.rules /etc/polkit-1/rules.d/50-gh0st.rules
 install -D -m 644 polkit/org.gh0st.policy /usr/share/polkit-1/actions/org.gh0st.policy
 
 echo "== Boot and RAM"
-install -d /etc/systemd/system/lightdm.service.d
-cat > /etc/systemd/system/lightdm.service.d/gh0st-hdmi.conf <<'CONF'
-[Service]
-ExecCondition=/bin/sh -c 'cat /sys/class/drm/card*-HDMI-A-*/status 2>/dev/null | grep -qx connected'
-CONF
+sh ./desktop.sh
 {
     echo "# systemd's unit without network.target: the shell doesn't wait for Wi-Fi."
     sed '/^After=/s/ network\.target//' /usr/lib/systemd/system/systemd-user-sessions.service

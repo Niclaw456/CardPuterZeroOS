@@ -17,6 +17,7 @@ sudo rm -f /etc/systemd/user/APPLaunch.service.d/gh0st.conf \
     /usr/share/pipewire/pipewire-pulse.conf.d/50-gh0st-nomic.conf \
     /usr/lib/systemd/user/pipewire-pulse.socket.d/gh0st.conf \
     /etc/gh0st/unsandboxed
+sudo sh "$(dirname "$0")/desktop.sh" undo
 sudo systemctl daemon-reload
 
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"

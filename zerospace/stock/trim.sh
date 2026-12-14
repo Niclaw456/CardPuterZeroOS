@@ -23,12 +23,7 @@ case "${1:-apply}" in
 apply)
     echo "== Memory now"
     free -m
-    echo "== The Pi desktop starts only when an HDMI screen is plugged in"
-    sudo install -d -m 755 /etc/systemd/system/lightdm.service.d
-    sudo tee "$drop" >/dev/null <<'CONF'
-[Service]
-ExecCondition=/bin/sh -c 'cat /sys/class/drm/card*-HDMI-A-*/status 2>/dev/null | grep -qx connected'
-CONF
+    # The Pi desktop is masked by desktop.sh: ZeroSpace has its own.
     echo "== First-boot setup (cloud-init) off"
     sudo install -d -m 755 /etc/cloud
     sudo touch /etc/cloud/cloud-init.disabled
