@@ -9,7 +9,7 @@ use crate::panel::{self, Pair};
 use crate::session::{self, Mode, Paths, Running, Settings};
 use crate::sway;
 use crate::topbar::{self, Ask, TopBar};
-use crate::tv::{Phase, Tv, Window, WindowId};
+use crate::tv::{Phase, Shown, Tv, Window, WindowId};
 use gh0st_app::watch::DirWatch;
 use gh0st_core::{apps, child, config, sandbox};
 use gh0st_ui::theme::TV;
@@ -526,6 +526,38 @@ impl Real {
         let _ = c.send_now();
     }
 
+    /// The device's panel in a window on the TV, one for every app: the
+    /// kernel has no virtual panels to give each its own.
+    fn open_mirror(&mut self) -> Result<(), String> {
+        if self.panels.iter().any(|p| p.pair.is_mirror()) {
+            return Ok(());
+        }
+        let pair = Pair::mirror().map_err(|e| format!("Can't show the device's screen: {e}"))?;
+        let s = self.scale;
+        let window = self
+            .client
+            .as_mut()
+            .ok_or("The desktop isn't up.")?
+            .open_window(
+                "Cardputer",
+                "gh0st-panel-mirror",
+                (pair.w * s, pair.h * s),
+                (pair.w, pair.h),
+            )
+            .map_err(|_| "The desktop can't make windows.".to_string())?;
+        self.panels.push(Panel {
+            pair,
+            window,
+            pid: 0,
+            dirty: true,
+            link: None,
+            linked: false,
+            pointer: panel::Pointer::default(),
+        });
+        self.flush();
+        Ok(())
+    }
+
     /// Draws a device app's panel into its window, if the window can take
     /// a frame now; else it waits for `WindowFree`.
     fn draw_panel(&mut self, w: SurfaceId) {
@@ -1011,10 +1043,14 @@ impl Tv for Real {
             .collect()
     }
 
-    fn launch_device(&mut self, file: &str) -> Result<(), String> {
+    fn launch_device(&mut self, file: &str) -> Result<Shown, String> {
         let (Some(paths), true) = (self.paths.clone(), self.client.is_some()) else {
             return Err("The desktop isn't up.".into());
         };
+        if !Path::new(panel::CONTROL).exists() {
+            self.open_mirror()?;
+            return Ok(Shown::Mirror);
+        }
         let app = self
             .apps
             .iter()
@@ -1152,7 +1188,7 @@ impl Tv for Real {
         self.fresh.push(pid);
         self.show_opening(&app.entry.name);
         self.flush();
-        Ok(())
+        Ok(Shown::Window)
     }
 
     fn panel_focused(&self) -> bool {

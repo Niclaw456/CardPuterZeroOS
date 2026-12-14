@@ -21,6 +21,8 @@ pub struct Fake {
     pub device: Vec<(String, String)>,
     /// A device app's window has the keyboard.
     pub panel: bool,
+    /// No virtual panels: device apps open mirrored.
+    pub mirror: bool,
     /// A password, as if typed on the TV's lock screen: set it from a test.
     pub unlock_typed: Option<Vec<u8>>,
     /// Lock, as if picked on the TV: set it from a test.
@@ -44,6 +46,7 @@ impl Fake {
             in_use: false,
             device: Vec::new(),
             panel: false,
+            mirror: false,
             stop_asked: Rc::new(std::cell::Cell::new(false)),
             keys_tv: Rc::new(std::cell::Cell::new(None)),
             lock_asked: Rc::new(std::cell::Cell::new(false)),
@@ -137,10 +140,13 @@ impl Tv for Fake {
         self.device.clone()
     }
 
-    fn launch_device(&mut self, file: &str) -> Result<(), String> {
+    fn launch_device(&mut self, file: &str) -> Result<crate::tv::Shown, String> {
         self.note(format!("device {file}"));
+        if self.mirror {
+            return Ok(crate::tv::Shown::Mirror);
+        }
         self.panel = true;
-        Ok(())
+        Ok(crate::tv::Shown::Window)
     }
 
     fn panel_focused(&self) -> bool {

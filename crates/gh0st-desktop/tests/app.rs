@@ -295,6 +295,25 @@ fn device_apps_open_on_a_panel_and_get_the_keys_as_they_are() {
 }
 
 #[test]
+fn without_virtual_panels_a_device_app_opens_on_the_device() {
+    let mut f = Fake::running(&[("foot", "foot")]);
+    f.device = vec![("settings.desktop".into(), "Settings".into())];
+    f.mirror = true;
+    let (mut d, log) = drive(f);
+    d.keys("5");
+    d.wait(50);
+    for _ in 0..APPS.len() {
+        d.keys("x");
+    }
+    d.keys("enter");
+    assert_eq!(take(&log), ["device settings.desktop"]);
+    // The keys stay on the device, where the app is.
+    assert_ne!(d.title(), "Keys on TV");
+    d.keys("a");
+    assert!(take(&log).is_empty());
+}
+
+#[test]
 fn a_finger_leaves_the_app_list_by_the_bars_back_arrow() {
     let (mut d, _) = running();
     let arrow = |d: &mut Driver| {

@@ -20,6 +20,15 @@ pub enum Phase {
     Stopping,
 }
 
+/// Where a device app shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// In a window of its own, on a virtual panel.
+    Window,
+    /// On the device, with the panel mirrored on the TV: the page opens it.
+    Mirror,
+}
+
 pub trait Tv {
     fn phase(&self) -> Phase;
     /// The open windows, in the order they opened.
@@ -41,8 +50,10 @@ pub trait Tv {
     fn launch(&mut self, app: &Entry) -> Result<(), String>;
     /// The device's own apps that can show on the TV: (desktop file, name).
     fn device_apps(&self) -> Vec<(String, String)>;
-    /// Opens a device app in a window, on a virtual panel and keyboard.
-    fn launch_device(&mut self, file: &str) -> Result<(), String>;
+    /// Opens a device app in a window, on a virtual panel and keyboard;
+    /// or, without them, mirrors the device's panel for the page to open
+    /// the app there.
+    fn launch_device(&mut self, file: &str) -> Result<Shown, String>;
     /// A device app's window has the keyboard: keys go to it as they are.
     fn panel_focused(&self) -> bool;
     fn panel_key(&mut self, code: u16, down: bool);

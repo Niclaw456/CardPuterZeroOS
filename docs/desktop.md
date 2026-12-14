@@ -257,6 +257,10 @@ stock alike, as home shows them. Each opens on a virtual panel and
 keyboard from `gh0st-vfb` (`os/kernel/gh0st-vfb`, in
 `gh0st-panel-modules`), which the package loads at install and at boot:
 
+- Without `/dev/gh0st-vfb` (ZeroSpace on M5's kernel, which has no
+  `gh0st-panel-modules`), the app opens on the device as from home, and
+  one window, "Cardputer", mirrors the device's panel (`/dev/fb_lcd`) on
+  a 10 Hz timer, drawn only when a frame changed. Keys stay on the device.
 - Each open of `/dev/gh0st-vfb` makes a 320x170 RGB565 framebuffer (or one
   of the size `GH0ST_VFB_SIZE` asks, before the app starts) and a
   keyboard. Deferred I/O tracks the app's writes; `read()` and `poll()`

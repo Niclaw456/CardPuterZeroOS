@@ -2,13 +2,21 @@
 //! `os/kernel/gh0st-vfb`), the window that shows the panel at a whole-number
 //! scale, and the sandbox that puts the pair where the app looks for the
 //! device's own.
+//!
+//! Without `gh0st-vfb` (ZeroSpace on M5's kernel), a [`Pair::mirror`]
+//! shows the device's own panel instead: the app opens there, as from
+//! home, and its window on the TV copies the panel ten times a second.
 
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
 pub const W: u32 = 320;
 pub const H: u32 = 170;
-const CONTROL: &str = "/dev/gh0st-vfb";
+pub const CONTROL: &str = "/dev/gh0st-vfb";
+/// The device's own panel, which a mirror copies.
+pub const PANEL_FB: &str = "/dev/fb_lcd";
+/// A mirror's frames a second: enough to read by, little enough for the CPU.
+const MIRROR_HZ: i64 = 10;
 /// `_IOR('G', 1, struct gh0st_vfb_info)`: an s32 and 32 bytes.
 const INFO: libc::c_ulong = 0x8024_4701;
 /// `_IOW('G', 2, struct gh0st_vfb_size)`: two u32s, asked before `INFO`.
@@ -41,6 +49,9 @@ pub struct Pair {
     map: *const u16,
     map_len: usize,
     _fb_fd: OwnedFd,
+    /// A mirror of the device's panel: `ctl` is a timer, and the last
+    /// frame drawn, to skip one that didn't change.
+    mirror: Option<std::cell::RefCell<Vec<u16>>>,
 }
 
 impl Pair {
@@ -124,7 +135,81 @@ impl Pair {
             map: map.cast(),
             map_len,
             _fb_fd: fb_fd,
+            mirror: None,
         })
+    }
+
+    /// The device's own panel, copied on a timer: for a kernel without
+    /// `gh0st-vfb`. Keys go to the app on the device as they always do.
+    pub fn mirror() -> std::io::Result<Pair> {
+        let fb = PathBuf::from(PANEL_FB);
+        let fb_fd = open(&fb, libc::O_RDONLY)?;
+        let mut v = [0u32; 40];
+        // SAFETY: FBIOGET_VSCREENINFO fills 160 bytes, the size of v.
+        if unsafe { libc::ioctl(fb_fd.as_raw_fd(), 0x4600 as _, v.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let (w, h, stride, bpp) = (v[0], v[1], v[2], v[6]);
+        if bpp != 16 || w == 0 || h == 0 || stride != w {
+            return Err(std::io::Error::other(format!(
+                "the panel is {w}x{h} at {bpp} bits, {stride} wide"
+            )));
+        }
+        let map_len = (w * h * 2) as usize;
+        // SAFETY: a read-only shared mapping of the panel, unmapped in Drop.
+        let map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                map_len,
+                libc::PROT_READ,
+                libc::MAP_SHARED,
+                fb_fd.as_raw_fd(),
+                0,
+            )
+        };
+        if map == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: a plain timerfd, owned at once.
+        let t = unsafe {
+            libc::timerfd_create(
+                libc::CLOCK_MONOTONIC,
+                libc::TFD_NONBLOCK | libc::TFD_CLOEXEC,
+            )
+        };
+        if t < 0 {
+            // SAFETY: unmapping what was just mapped.
+            unsafe { libc::munmap(map, map_len) };
+            return Err(std::io::Error::last_os_error());
+        }
+        use std::os::fd::FromRawFd;
+        // SAFETY: t is a new descriptor of ours.
+        let ctl = unsafe { OwnedFd::from_raw_fd(t) };
+        let tick = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 1_000_000_000 / MIRROR_HZ,
+        };
+        let spec = libc::itimerspec {
+            it_interval: tick,
+            it_value: tick,
+        };
+        // SAFETY: arming the timer with a local spec.
+        unsafe { libc::timerfd_settime(ctl.as_raw_fd(), 0, &spec, std::ptr::null_mut()) };
+        Ok(Pair {
+            ctl,
+            w,
+            h,
+            fb,
+            event: PathBuf::new(),
+            map: map.cast(),
+            map_len,
+            _fb_fd: fb_fd,
+            mirror: Some(std::cell::RefCell::new(Vec::new())),
+        })
+    }
+
+    pub fn is_mirror(&self) -> bool {
+        self.mirror.is_some()
     }
 
     pub fn fd(&self) -> RawFd {
@@ -133,6 +218,19 @@ impl Pair {
 
     /// The rows that changed since the last call, merged; None if none.
     pub fn damage(&self) -> Option<(u32, u32)> {
+        if let Some(last) = &self.mirror {
+            let mut b = [0u8; 8];
+            // SAFETY: draining the timer into a local buffer of its size.
+            unsafe { libc::read(self.fd(), b.as_mut_ptr().cast(), b.len()) };
+            let now = self.pixels();
+            let mut last = last.borrow_mut();
+            if last.as_slice() == now {
+                return None;
+            }
+            last.clear();
+            last.extend_from_slice(now);
+            return Some((0, self.h));
+        }
         let mut out: Option<(u32, u32)> = None;
         loop {
             let mut b = [0u8; 8];
@@ -152,6 +250,9 @@ impl Pair {
 
     /// Types into the panel's keyboard: 1 down, 0 up.
     pub fn key(&self, code: u16, value: i32) {
+        if self.mirror.is_some() {
+            return;
+        }
         let mut b = [0u8; 8];
         b[0..2].copy_from_slice(&1u16.to_ne_bytes());
         b[2..4].copy_from_slice(&code.to_ne_bytes());

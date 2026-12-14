@@ -530,14 +530,23 @@ impl Page for App {
                 if let Some(Action::Open(i)) = self.apps.key(key) {
                     let n = self.installed.len();
                     let opened = match self.installed.get(i).cloned() {
-                        Some(app) => self.tv.launch(&app),
-                        None => match self.tv.device_apps().get(i - n) {
-                            Some((file, _)) => self.tv.launch_device(file),
-                            None => Ok(()),
+                        Some(app) => self.tv.launch(&app).map(|()| crate::tv::Shown::Window),
+                        None => match self.tv.device_apps().get(i - n).cloned() {
+                            Some((file, _)) => {
+                                let shown = self.tv.launch_device(&file);
+                                // Mirrored: the app opens on the device, as
+                                // from home, and its keys stay here.
+                                if shown == Ok(crate::tv::Shown::Mirror) {
+                                    cx.open(file.strip_suffix(".desktop").unwrap_or(&file));
+                                }
+                                shown
+                            }
+                            None => Ok(crate::tv::Shown::Window),
                         },
                     };
                     match opened {
-                        Ok(()) => self.send_keys_to_tv(),
+                        Ok(crate::tv::Shown::Mirror) => {}
+                        Ok(crate::tv::Shown::Window) => self.send_keys_to_tv(),
                         Err(e) => {
                             eprintln!("gh0st-desktop: {e}");
                             cx.toast_tone(Tone::Critical, &e);
