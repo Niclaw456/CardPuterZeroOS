@@ -1262,6 +1262,7 @@ impl Settings {
                 );
             }
             Command::ZsRestart => {
+                cx.busy("Restarting ZeroSpace\u{2026}");
                 // Restarting the shell closes Settings too.
                 self.run(
                     cx,
@@ -1269,7 +1270,7 @@ impl Settings {
                     &[
                         "sh",
                         "-c",
-                        "systemctl --user daemon-reload; systemctl --user restart APPLaunch.service",
+                        "systemctl --user daemon-reload; systemctl --user --no-block restart APPLaunch.service",
                     ],
                 );
             }
@@ -3191,6 +3192,13 @@ impl Page for Settings {
     fn job(&mut self, job: Job, event: JobEvent, cx: &mut Cx) {
         match event {
             JobEvent::Line(line) => {
+                // An update says each step on its own line: the card follows.
+                if let Some((NetJob::Helper(call), _)) = self.jobs.get(&job)
+                    && call.args.first().map(String::as_str) == Some("os-update")
+                    && let Some(step) = line.strip_prefix("== ")
+                {
+                    cx.busy(&format!("Updating: {step}"));
+                }
                 if let Some((_, out)) = self.jobs.get_mut(&job) {
                     out.push_str(&line);
                     out.push('\n');

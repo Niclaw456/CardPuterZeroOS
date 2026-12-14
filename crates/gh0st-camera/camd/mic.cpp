@@ -22,9 +22,11 @@ const int RATE = 48000;
 const int CHANNELS = 1;
 const int BITRATE = 96000;
 // The board's microphone comes in quiet (M5's Recorder normalises on
-// playback). A slow gain brings speech up: at most +24 dB, down at once
-// before a peak clips, up 3 dB a second.
-const float GAIN_MAX = 16.0f, GAIN_START = 8.0f, PEAK_TARGET = 0.5f;
+// playback). A slow gain brings speech up: at most +32 dB, down at once
+// before a peak passes the target, up 3 dB a second; a soft knee above
+// the target keeps a click from pulling everything down. +24 dB to half
+// scale left speech too quiet on the device.
+const float GAIN_MAX = 40.0f, GAIN_START = 16.0f, PEAK_TARGET = 0.9f;
 const float GAIN_UP_DB_S = 3.0f;
 
 int64_t nowUs()
@@ -131,7 +133,12 @@ void Mic::run()
         float next = std::min({GAIN_MAX, PEAK_TARGET / peak, gain * up});
         for (int i = 0; i < n; i++) {
             float g = gain + (next - gain) * float(i) / float(n);
-            dst[i] = std::clamp(pcm[size_t(i)] / 32768.0f * g, -1.0f, 1.0f);
+            float x = pcm[size_t(i)] / 32768.0f * g;
+            // Soft above 0.7: no hard clip on a sudden loud sound.
+            float ax = std::fabs(x);
+            if (ax > 0.7f)
+                x = std::copysign(0.7f + 0.3f * std::tanh((ax - 0.7f) / 0.3f), x);
+            dst[i] = x;
         }
         gain = next;
         f->pts = samples;

@@ -5,6 +5,7 @@
 set -u
 
 sudo rm -f /etc/systemd/user/APPLaunch.service.d/gh0st.conf \
+    /etc/systemd/user/APPLaunch.service.d/zz-zerospace.conf \
     /etc/systemd/system/fb_load.service.d/gh0st.conf \
     "/etc/systemd/system/user@1000.service.d/gh0st.conf" \
     /etc/polkit-1/rules.d/50-gh0st.rules \

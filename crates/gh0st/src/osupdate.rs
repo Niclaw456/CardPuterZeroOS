@@ -9,6 +9,7 @@ pub const RELEASE: &str =
     "https://github.com/Niclaw456/CardPuterZeroOS/releases/download/stock-test";
 
 const SCRIPT: &str = r#"set -eu
+echo "== Downloading ZeroSpace"
 d=/var/cache/zerospace
 rm -rf "$d"; mkdir -p "$d"; cd "$d"
 curl -fsSL --retry 2 -o zs.tar.gz "$1/zerospace-stock-test.tar.gz"
@@ -16,6 +17,7 @@ curl -fsSL --retry 2 -o zs.sha256 "$1/zerospace-stock-test.tar.gz.sha256"
 want=$(cut -d' ' -f1 zs.sha256)
 got=$(sha256sum zs.tar.gz | cut -d' ' -f1)
 [ "$want" = "$got" ] || { echo "the download is damaged" >&2; exit 3; }
+echo "== Unpacking"
 tar xzf zs.tar.gz
 sh zerospace-stock-test/install-system.sh
 cd /; rm -rf "$d"
@@ -36,7 +38,11 @@ pub fn update() -> Result<(), String> {
             "sh",
             RELEASE,
         ])
-        .output()
+        // Each step's `== ` line reaches Settings as it comes, for its card.
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|c| c.wait_with_output())
         .map_err(|e| format!("sh: {e}"))?;
     if out.status.success() {
         return Ok(());

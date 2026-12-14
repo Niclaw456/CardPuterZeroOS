@@ -66,6 +66,9 @@ done
 echo "== Boot splash and launcher swap"
 install -D -m 644 systemd/APPLaunch-gh0st.conf /etc/systemd/user/APPLaunch.service.d/gh0st.conf
 install -D -m 644 systemd/fb_load-gh0st.conf /etc/systemd/system/fb_load.service.d/gh0st.conf
+# A restart from Settings shouldn't wait 90 s on an app that won't stop.
+install -d /etc/systemd/user/APPLaunch.service.d
+printf '[Service]\nTimeoutStopSec=8\n' > /etc/systemd/user/APPLaunch.service.d/zz-zerospace.conf
 install -D -m 644 systemd/user1000-gh0st.conf /etc/systemd/system/user@1000.service.d/gh0st.conf
 install -D -m 644 polkit/50-gh0st.rules /etc/polkit-1/rules.d/50-gh0st.rules
 install -D -m 644 polkit/org.gh0st.policy /usr/share/polkit-1/actions/org.gh0st.policy
