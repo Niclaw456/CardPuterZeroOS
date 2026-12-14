@@ -54,6 +54,7 @@ Delete. Not measured on the device yet.
 - **Fn+Space enters scroll mode, and leaves it.** Fn is sticky, so that is
   two taps. No program reads Fn.
 - **Fn+V enters select mode, and leaves it.**
+- **Fn+Y opens the copy bank.**
 - Fn+R and Fn+T make the text smaller and larger while typing.
 - Shift+Fn+L (Shift+PgUp) enters scroll mode a page back. Shift+Fn+M pages
   forward.
@@ -121,12 +122,12 @@ meanwhile, so the text holds still; nothing is lost.
 | Space | Start the selection here |
 | l | Whole lines, or characters again. With no start, the head's line starts it |
 | Enter | Copy, and back to typing |
-| s | Copy, save to the copy bank, and back to typing |
+| b | Copy, save to the copy bank, and back to typing |
 | Esc, Fn+V | Back to typing |
 
-**The copy bank** keeps what `s` saved in select mode, across restarts:
+**The copy bank** keeps what `b` saved in select mode, across restarts:
 the last saved first, then pinned, then most used. It opens from the menu
-or `y` in scroll mode; Enter pastes an entry, `i` pins it (kept past the
+Fn+Y while typing, or `y` in scroll mode; Enter pastes an entry, `i` pins it (kept past the
 cap of 50), `d` deletes it. Only what is saved on purpose goes in, never
 every copy, so a password copied once stays out of a file that outlives
 the lock. The file is SpaceTerm's, `~/.local/share/spaceterm/bank.json`

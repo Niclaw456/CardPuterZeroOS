@@ -23,14 +23,19 @@ fn save_from_select_mode_then_paste_from_the_bank() {
     };
     let mut d = Driver::new(Term::new(opts));
     d.pump(300);
-    d.keys("fn+v\nf\nl\ns");
+    d.keys("fn+v\nf\nl");
+    if let Some(dir) = std::env::var_os("GH0ST_SHOTS") {
+        d.save(&std::path::Path::new(&dir).join("select.png"))
+            .unwrap();
+    }
+    d.keys("b");
     assert_eq!(d.toast(), Some("Saved to the copy bank"));
     let file = home.join(".local/share/spaceterm/bank.json");
     let bank = Bank::open(file.clone());
     assert_eq!(bank.entries.len(), 1);
     assert_eq!(bank.entries[0].text, "gamma delta");
 
-    d.keys("fn+space\ny");
+    d.keys("fn+y");
     assert_eq!(d.title(), "Copy bank");
     // A list learns its rows when drawn.
     d.wait(50);

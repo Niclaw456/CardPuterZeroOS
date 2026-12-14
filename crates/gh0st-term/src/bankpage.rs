@@ -51,7 +51,7 @@ impl Page for BankPage {
         if all.is_empty() {
             ui.message(
                 "copy",
-                "Nothing saved yet. In select mode, s saves the selection here.",
+                "Nothing saved yet. Select text with Fn+V, then press b to save it here.",
             );
             return;
         }

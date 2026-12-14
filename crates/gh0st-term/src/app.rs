@@ -160,6 +160,7 @@ mod cmd {
     pub const SAVE: u32 = 59;
     pub const BANK: u32 = 60;
     pub const PHONE: u32 = 61;
+    pub const TYPED_BANK: u32 = 62;
 }
 
 /// Names of the modes in Help.
@@ -798,7 +799,7 @@ impl Term {
                 self.mode = Mode::Typing;
                 cx.push(Phone::new());
             }
-            cmd::BANK => {
+            cmd::BANK | cmd::TYPED_BANK => {
                 self.mode = Mode::Typing;
                 cx.push(BankPage::new(
                     Bank::open(bank::default_path()),
@@ -1838,6 +1839,13 @@ impl Page for Term {
                 .keys("Fn+r Fn+t")
                 .mode(TYPING, typing && idle),
         );
+        // The copy bank while typing: Fn+Y, as no program reads Fn.
+        c.add(
+            Command::action(cmd::TYPED_BANK, "Copy bank")
+                .keys("Fn+y")
+                .keys_only()
+                .mode(TYPING, typing && idle),
+        );
         c.group("View");
         c.add(
             Command::action(cmd::SEND_ESC, "Send Esc")
@@ -1927,10 +1935,10 @@ impl Page for Term {
             .hint("done")));
 
         let s = |c: Command| c.keys_only().mode(SELECTING, select);
+        // No hint for f x: scroll mode taught them, and bank needs the room.
         c.add(s(Command::choice(cmd::EXTEND, "Up, down", "")
             .keys("f x")
-            .repeats()
-            .hint("move")));
+            .repeats()));
         c.add(s(Command::choice(cmd::SIDE, "Left, right", "")
             .keys("z c")
             .repeats()));
@@ -1950,9 +1958,9 @@ impl Page for Term {
         c.add(s(Command::action(cmd::YANK, "Copy")
             .keys("Enter")
             .hint("copy")));
-        c.add(s(
-            Command::action(cmd::SAVE, "Copy and save to the bank").keys("s")
-        ));
+        c.add(s(Command::action(cmd::SAVE, "Copy and save to the bank")
+            .keys("b")
+            .hint("bank")));
         // Esc backs out everywhere: its hint would push copy off the bar.
         c.add(s(Command::action(cmd::CANCEL, "Cancel").keys("Esc")));
     }
