@@ -318,11 +318,15 @@ idle the session takes no CPU and no wakeups. mpv at 720p30 takes 70 MB
 and about 1.8 cores.
 
 `gh0st.desktop.mode` picks the mode: `1280x720` (the default),
-`1920x1080`, or `auto` for the display's own.
+`1920x1080`, `auto` for the display's own, `720x480` or `640x360`. The
+small ones save memory: each of sway's frames at 720p is 3.5 MB, at 480p
+1.3 MB and at 360p 0.9 MB, and every window shrinks with the screen. 360p
+is in no TV's mode list, so sway sets it as a custom mode; a TV that can't
+show it stays dark until the mode is set back on the device.
 
 `gh0st.desktop.scale` (the Desktop's App scale) is how many TV pixels an
-app's pixel takes: `auto`, or 2 to 6. An app marked `X-Gh0st-Screen=any`
-gets a panel of its window's room divided by it (`gh0st_ui::screen::fit`):
-at 720p, Auto is 4x, about the panel's size, and 2x gives 640x344 with
+app's pixel takes: `auto`, or 1 to 6. An app marked `X-Gh0st-Screen=any`
+gets a panel of its window's room divided by it (`gh0st_ui::screen::fit`),
+1x to 6x: at 720p, Auto is 4x, about the panel's size, and 2x gives 640x344 with
 twice the rows. Any other app keeps 320x170. The size is fixed when the
 window opens: a device app has no link to hear a resize on.

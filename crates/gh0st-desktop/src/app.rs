@@ -34,12 +34,16 @@ const MODES: &[(&str, &str)] = &[
     ("1280x720", "720p"),
     ("1920x1080", "1080p"),
     ("auto", "The TV's own"),
+    // Smaller: sway's buffers and every window's take less memory.
+    ("720x480", "480p"),
+    ("640x360", "360p"),
 ];
 
 /// The scales `gh0st.desktop.scale` takes, as the menu names them. Auto
 /// keeps the panel's size; less gives an app more room.
 const SCALES: &[(&str, &str)] = &[
     ("auto", "Auto"),
+    ("1", "1x"),
     ("2", "2x"),
     ("3", "3x"),
     ("4", "4x"),

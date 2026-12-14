@@ -135,7 +135,14 @@ pub fn config(p: &Palette, run: &Path, mode: Mode, backdrop: &Backdrop) -> Strin
         ));
     }
     if let Mode::Fixed(w, h) = mode {
-        s.push_str(&format!("output * mode {w}x{h}\n"));
+        // 360p is in no TV's list: sway makes it up, and a TV that can't
+        // show it stays dark until the mode is set back on the device.
+        let custom = if (w, h) == (640, 360) {
+            "--custom "
+        } else {
+            ""
+        };
+        s.push_str(&format!("output * mode {custom}{w}x{h}\n"));
     }
     match backdrop {
         Backdrop::Picture(path) => s.push_str(&format!(
