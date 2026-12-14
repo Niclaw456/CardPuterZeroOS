@@ -682,3 +682,29 @@ fn the_mouse_deletes_with_a_held_chip_and_closes_from_the_menu() {
     drv.click(x, y).pump(50);
     assert!(drv.quit());
 }
+
+#[test]
+fn y_picks_a_time_lapse_and_the_recording_is_one() {
+    let _one = serial();
+    let (mut drv, d) = start(Source::Fake { camera: true }, "lapse");
+    // Video, then time-lapse at 1 s: Off, 0.5 s, 1 s.
+    drv.keys("tab\ny\ny").pump(200);
+    drv.keys("enter").pump(100);
+    drv.wait(400).pump(150);
+    assert_eq!(drv.status().as_deref(), Some("REC"));
+    drv.keys("enter");
+    for _ in 0..20 {
+        if count(&d, Kind::Video) == 1 {
+            break;
+        }
+        drv.pump(50);
+    }
+    let names: Vec<String> = std::fs::read_dir(&d)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().any(|n| n.starts_with("TL_")), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("VID_")), "{names:?}");
+    assert!(drv.lint().is_empty());
+}

@@ -37,6 +37,8 @@ pub mod key {
     pub const SOUNDS: &str = "gh0st.camera.sounds";
     /// A film look's id, `standard` for none.
     pub const LOOK: &str = "gh0st.camera.look";
+    /// Time-lapse: ms between frames, 0 for plain video.
+    pub const LAPSE: &str = "gh0st.camera.lapse_ms";
 }
 
 const SHOOT: u32 = 1;
@@ -76,6 +78,7 @@ const LOOK: u32 = 30;
 const SEEK: u32 = 31;
 /// A pointer press on the light's slider.
 const EV_SLIDER: u32 = 32;
+const LAPSE: u32 = 33;
 
 /// How long recording waits for its start sound, so the film doesn't catch
 /// it: the shell's sound player takes up to 190 ms to open, and the beep
@@ -113,6 +116,17 @@ const EVS: [(f32, &str); 13] = [
 ];
 const EV_ZERO: usize = 6;
 const TIMERS: [u8; 3] = [0, 3, 10];
+/// Time-lapse: one frame each this many ms, and its name. 0 is plain video.
+const LAPSES: [(u32, &str); 8] = [
+    (0, "Off"),
+    (500, "0.5 s"),
+    (1000, "1 s"),
+    (2000, "2 s"),
+    (5000, "5 s"),
+    (10000, "10 s"),
+    (30000, "30 s"),
+    (60000, "1 min"),
+];
 /// Photos that may wait to be saved, as the helper's MAX_PENDING: a press
 /// while the last one saves still shoots.
 const MAX_SAVING: usize = 2;
@@ -218,6 +232,8 @@ pub struct Camera {
     zoom: usize,
     ev: usize,
     timer: usize,
+    /// Which of LAPSES video takes: 0 is plain video.
+    lapse: usize,
     grid: bool,
     quality: usize,
     /// Which of LOOKS photos take.
@@ -288,6 +304,7 @@ impl Camera {
             zoom: 0,
             ev: EV_ZERO,
             timer: 0,
+            lapse: 0,
             grid: false,
             quality: 0,
             look: 0,
@@ -345,6 +362,8 @@ impl Camera {
         }
         let t = s.get_int(key::TIMER).unwrap_or(0);
         self.timer = TIMERS.iter().position(|&v| v as i64 == t).unwrap_or(0);
+        let l = s.get_int(key::LAPSE).unwrap_or(0);
+        self.lapse = LAPSES.iter().position(|&(v, _)| v as i64 == l).unwrap_or(0);
         self.grid = s.get_bool(key::GRID).unwrap_or(false);
         self.quality = (s.get_str(key::QUALITY) == Some("normal")) as usize;
         self.look = look_of(s.get_str(key::LOOK));
@@ -531,11 +550,20 @@ impl Camera {
     }
 
     fn start_rec(&mut self) {
-        let path = files::fresh(&self.dir, "VID", "mp4", files::now(), &[]);
-        let cmd = Cmd::RecStart {
-            path: path.to_string_lossy().into_owned(),
-            mic: self.mic,
-            source: self.mic_source.clone(),
+        let every_ms = LAPSES[self.lapse].0;
+        let cmd = if every_ms > 0 {
+            let path = files::fresh(&self.dir, "TL", "mp4", files::now(), &[]);
+            Cmd::RecLapse {
+                path: path.to_string_lossy().into_owned(),
+                every_ms,
+            }
+        } else {
+            let path = files::fresh(&self.dir, "VID", "mp4", files::now(), &[]);
+            Cmd::RecStart {
+                path: path.to_string_lossy().into_owned(),
+                mic: self.mic,
+                source: self.mic_source.clone(),
+            }
         };
         // REC shows only for a start the helper was given.
         if self.helper.as_ref().is_some_and(|h| h.send(&cmd)) {
@@ -933,6 +961,7 @@ impl Camera {
         s.set_str(key::MODE, if self.video { "video" } else { "photo" });
         s.set_str(key::VIDEO, self.size.token());
         s.set_int(key::TIMER, TIMERS[self.timer] as i64);
+        s.set_int(key::LAPSE, LAPSES[self.lapse].0 as i64);
         s.set_bool(key::GRID, self.grid);
         s.set_str(
             key::QUALITY,
@@ -1229,9 +1258,11 @@ impl Camera {
             VideoSize::Sharp1080 => "1080p",
             VideoSize::Wide720 => "720p",
         };
+        let lapse = format!("TL {}", LAPSES[self.lapse].1);
+        let size = if self.lapse > 0 { lapse.as_str() } else { size };
         let r = plate_text(c, t, p.x + m, y, size, ON_PICTURE);
         let pad = t.m.plate_pad;
-        if !self.mic {
+        if !self.mic && self.lapse == 0 {
             let s = IconSize::Small as i32;
             let mr = Rect::new(r.right() + t.m.gap, r.y, s + 2 * pad, r.h);
             plate(c, mr);
@@ -1730,7 +1761,12 @@ impl Page for Camera {
             VideoSize::Wide720 => "720p wide",
         };
         c.add(Command::choice(VIDEO, "Size", size).enabled(!rec));
-        c.add(Command::toggle(MIC, "Sound", self.mic).enabled(!rec));
+        c.add(
+            Command::choice(LAPSE, "Time-lapse", LAPSES[self.lapse].1)
+                .keys("y")
+                .enabled(!rec),
+        );
+        c.add(Command::toggle(MIC, "Sound", self.mic).enabled(!rec && self.lapse == 0));
         c.add(
             Command::choice(MIC_SOURCE, "Microphone", self.mic_label()).enabled(self.mic && !rec),
         );
@@ -1810,6 +1846,17 @@ impl Page for Camera {
                 }
             }
             MIC => self.mic = !self.mic,
+            LAPSE => {
+                let n = LAPSES.len();
+                self.lapse = if fwd {
+                    (self.lapse + 1) % n
+                } else {
+                    (self.lapse + n - 1) % n
+                };
+                if self.lapse > 0 && !self.video {
+                    cx.toast("Time-lapse records in video mode");
+                }
+            }
             SOUNDS => self.sounds = !self.sounds,
             MIC_SOURCE if self.mics.is_none() => {
                 self.mic_step = Some(fwd);

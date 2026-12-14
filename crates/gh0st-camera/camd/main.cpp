@@ -352,7 +352,7 @@ private:
         }
     }
 
-    void startRec(const std::string &path, bool mic, const std::string &source)
+    void startRec(const std::string &path, bool mic, const std::string &source, int64_t lapseUs = 0)
     {
         if (rec_.active())
             return;
@@ -362,7 +362,7 @@ private:
             return;
         }
         std::string micWhy;
-        if (!rec_.start(path, mic, source, why, micWhy)) {
+        if (!rec_.start(path, mic, source, why, micWhy, lapseUs)) {
             say({"error", "io", why});
             return;
         }
@@ -525,6 +525,9 @@ private:
             // `mic` and the source, empty for the one autoSource picks.
             if (at(1) == "start")
                 startRec(at(2), at(3) == "mic", at(4));
+            // `rec lapse <path> <ms>`: one frame each ms, played at 30 fps.
+            else if (at(1) == "lapse" && atoll(at(3).c_str()) >= 100)
+                startRec(at(2), false, "", atoll(at(3).c_str()) * 1000);
             else if (at(1) == "stop")
                 endRec();
         } else if (verb == "mics") {

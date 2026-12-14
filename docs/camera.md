@@ -233,6 +233,15 @@ it once the helper writes DNG.
   and closes the sensor. The return starts the preview again.
 - Shooting stops with less than 64 MB free on the card.
 
+## Time-lapse
+
+The menu's Time-lapse row, or `y`, sets one frame every 0.5 s, 1, 2, 5,
+10 or 30 s, or 1 min; Off is plain video. In video mode the shutter then
+records a `TL_` file: the helper hands the encoder one frame each step
+and numbers them on a 30 fps clock, so 10 minutes at 2 s plays in 10 s.
+No sound. The size plate says `TL 2 s`. The helper's `rec lapse <path>
+<ms>` starts it; the rest is a recording as any other, `rec stop` included.
+
 ## Looks
 
 A look is a film recipe for photos: colour, tone and grain, in the spirit

@@ -16,8 +16,10 @@ public:
     // Starts on the backend's video stream, writing `path`. With `mic`,
     // sound from `source` (empty: autoSource's pick). A microphone that
     // won't open leaves the video silent and says why in `micWhy`.
+    // With `lapseUs`, a time-lapse: one frame each `lapseUs`, played at
+    // 30 fps, and no sound.
     bool start(const std::string &path, bool mic, const std::string &source, std::string &why,
-               std::string &micWhy);
+               std::string &micWhy, int64_t lapseUs = 0);
     bool active() const;
     // The encoder's fd to poll while active; -1 otherwise.
     int fd() const;

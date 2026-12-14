@@ -188,7 +188,7 @@ impl Fake {
                 self.saves.push_back((path, result, rt::now_ms() + SAVE_MS));
                 self.say(Event::State(State::Preview));
             }
-            Cmd::RecStart { path, .. } => {
+            Cmd::RecStart { path, .. } | Cmd::RecLapse { path, .. } => {
                 if std::fs::write(&path, b"fake mp4").is_ok() {
                     let now = rt::now_ms();
                     self.rec = Some((path, now));

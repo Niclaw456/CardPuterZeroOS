@@ -64,6 +64,12 @@ pub enum Cmd {
         mic: bool,
         source: String,
     },
+    /// A time-lapse to `path`: one frame each `every_ms`, played at 30 fps,
+    /// without sound.
+    RecLapse {
+        path: String,
+        every_ms: u32,
+    },
     RecStop,
     /// The microphones there are, answered by `mics`.
     Mics,
@@ -218,6 +224,7 @@ impl Cmd {
                     v(&["rec", "start", path])
                 }
             }
+            Cmd::RecLapse { path, every_ms } => v(&["rec", "lapse", path, &every_ms.to_string()]),
             Cmd::RecStop => v(&["rec", "stop"]),
             Cmd::Mics => v(&["mics"]),
             Cmd::Play { path, w, h } => v(&["play", "open", path, &w.to_string(), &h.to_string()]),
@@ -257,6 +264,10 @@ impl Cmd {
             ("shoot", Some(p)) => Cmd::Shoot {
                 path: p.into(),
                 raw: s(2) == Some("raw"),
+            },
+            ("rec", Some("lapse")) => Cmd::RecLapse {
+                path: s(2)?.into(),
+                every_ms: s(3)?.parse().ok()?,
             },
             ("rec", Some("start")) => Cmd::RecStart {
                 path: s(2)?.into(),
@@ -454,6 +465,10 @@ mod tests {
                 path: "/v.mp4".into(),
                 mic: false,
                 source: String::new(),
+            },
+            Cmd::RecLapse {
+                path: "/TL_1.mp4".into(),
+                every_ms: 2000,
             },
             Cmd::RecStop,
             Cmd::Mics,

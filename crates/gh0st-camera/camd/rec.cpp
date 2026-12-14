@@ -21,6 +21,10 @@ struct Recorder::State {
     std::string path;
     int frags = 0;
     int dropped = 0;
+    // A time-lapse: one frame each `lapse`, from `next`, numbered on.
+    int64_t lapse = 0;
+    int64_t next = -1;
+    int64_t taken = 0;
     explicit State(Backend &b) : be(b) {}
     void released(void *t) { be.release(t); }
     void unit(const uint8_t *d, size_t n, int64_t ts, bool key) { mp4.add(d, n, ts, key); }
@@ -45,8 +49,10 @@ Recorder::~Recorder()
 }
 
 bool Recorder::start(const std::string &path, bool mic, const std::string &source,
-                     std::string &why, std::string &micWhy)
+                     std::string &why, std::string &micWhy, int64_t lapseUs)
 {
+    if (lapseUs > 0)
+        mic = false;
     int w, h, stride;
     if (!s_->be.videoStream(w, h, stride)) {
         why = "not in a video mode";
@@ -70,6 +76,9 @@ bool Recorder::start(const std::string &path, bool mic, const std::string &sourc
     s_->path = path;
     s_->frags = 0;
     s_->dropped = 0;
+    s_->lapse = lapseUs > 0 ? lapseUs : 0;
+    s_->next = -1;
+    s_->taken = 0;
     return true;
 }
 
@@ -87,7 +96,27 @@ bool Recorder::frame(const VideoFrame &f)
 {
     if (!active())
         return false;
-    if (s_->venc.push(f.fd, f.size, f.tsUs, f.token))
+    int64_t ts = f.tsUs;
+    if (s_->lapse) {
+        // Not this frame: the backend takes it back.
+        if (s_->next >= 0 && f.tsUs < s_->next)
+            return false;
+        s_->next = (s_->next < 0 ? f.tsUs : s_->next) + s_->lapse;
+        // Frames on a 30 fps clock: a lapse plays fast.
+        ts = s_->taken * 1000000 / FPS;
+        if (s_->venc.push(f.fd, f.size, ts, f.token)) {
+            s_->taken++;
+            return true;
+        }
+        service();
+        if (s_->venc.push(f.fd, f.size, ts, f.token)) {
+            s_->taken++;
+            return true;
+        }
+        s_->dropped++;
+        return false;
+    }
+    if (s_->venc.push(f.fd, f.size, ts, f.token))
         return true;
     // Full: take back what the encoder finished since the loop last
     // looked, then try once more.
