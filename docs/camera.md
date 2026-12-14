@@ -233,6 +233,24 @@ it once the helper writes DNG.
   and closes the sensor. The return starts the preview again.
 - Shooting stops with less than 64 MB free on the card.
 
+## Looks on shots already taken
+
+In review, on one shot, `l` (or the menu's Try a look) steps through the
+looks and shows the shot with it; `s` (Save a copy with it) keeps the
+original and saves a copy, newest in the gallery.
+
+- **A photo.** The helper's `relook <src> <dst> <look>` reads the JPEG
+  back into YUV420 on its worker, puts the look on as a new shot's, and
+  saves it with fresh EXIF; `relook ok|err <dst>` answers. A look goes
+  over the one a photo has: start from one taken with Off for the truest
+  result. The preview is the helper's `thumb` with a seventh word, the
+  look, through the same 565 table as the viewfinder's.
+- **A video.** The helper's `cube <look> <path>` writes the look as a
+  33x33x33 .cube, and the app runs ffmpeg with `lut3d` over it: the VPU's
+  encoder (`h264_v4l2m2m`, 8 Mb/s), or `libx264` if that fails. The sound
+  is copied as it is. The busy card shows how far it is; the file is a
+  `.part` until it is whole. A minute of 1080p takes a few minutes.
+
 ## Time-lapse
 
 The menu's Time-lapse row, or `y`, sets one frame every 0.5 s, 1, 2, 5,
@@ -247,7 +265,8 @@ No sound. The size plate says `TL 2 s`. The helper's `rec lapse <path>
 A look is a film recipe for photos: colour, tone and grain, in the spirit
 of a film camera's. `l` or the menu's Look row steps through them; the
 left rail names the one on. Video stays as the sensor sees it: a look on
-every 1080p frame would cost more than the CPU has.
+every 1080p frame would cost more than the CPU has while recording; a
+video takes one afterwards, in review (below).
 
 | Look | Character | Grain |
 |---|---|---|

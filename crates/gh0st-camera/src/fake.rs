@@ -258,6 +258,16 @@ impl Fake {
                 self.tell(state);
             }
             Cmd::PlayStop => self.play = None,
+            Cmd::Relook { src, dst, .. } => {
+                let result = std::fs::copy(&src, &dst)
+                    .map(|_| 0)
+                    .map_err(|e| e.to_string());
+                self.say(Event::Relook { path: dst, result });
+            }
+            Cmd::Cube { path, .. } => {
+                let ok = std::fs::write(&path, b"LUT_3D_SIZE 2\n").is_ok();
+                self.say(Event::Cube { path, ok });
+            }
             Cmd::Thumb {
                 path,
                 w,
@@ -265,6 +275,7 @@ impl Fake {
                 zoom,
                 cx,
                 cy,
+                ..
             } => {
                 if !std::path::Path::new(&path).exists() {
                     self.say(Event::NoThumb { path });

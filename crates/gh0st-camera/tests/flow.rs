@@ -708,3 +708,25 @@ fn y_picks_a_time_lapse_and_the_recording_is_one() {
     assert!(!names.iter().any(|n| n.starts_with("VID_")), "{names:?}");
     assert!(drv.lint().is_empty());
 }
+
+#[test]
+fn a_photo_in_review_takes_a_look_and_saves_a_copy() {
+    let _one = serial();
+    let (mut drv, d) = start(Source::Fake { camera: true }, "relook");
+    drv.keys("enter").pump(300);
+    assert_eq!(count(&d, Kind::Photo), 1);
+    // Gallery, the shot whole, then Provia, the tenth look.
+    drv.keys("p").pump(200);
+    drv.keys("enter").pump(200);
+    drv.keys(&["l"; 9].join("\n")).pump(200);
+    assert_eq!(drv.toast(), Some("Provia"));
+    drv.keys("s").pump(300);
+    for _ in 0..20 {
+        if count(&d, Kind::Photo) == 2 {
+            break;
+        }
+        drv.pump(50);
+    }
+    assert_eq!(count(&d, Kind::Photo), 2);
+    assert!(drv.lint().is_empty(), "{:?}", drv.lint());
+}

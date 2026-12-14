@@ -37,13 +37,33 @@ python3 zerospace/tools/test_compat_check.py      # the checker's own tests
 BREAK means it fails as written. CHECK means test it on the device. INFO needs
 no action.
 
-## Order of work
+## The hybrid: ZeroSpace on M5's system
 
-1. NOVA palette (done)
-2. Tailscale page in Settings
-3. Bluetooth auto-connect and order, Wi-Fi priority
-4. Microphone and Audio pages
-5. PIN lock and SSH keys only
-6. Alt+Tab
-7. Space look and the Space Grotesk font
-8. Image: our apps preinstalled, built by GitHub Actions, with an Imager list
+`zerospace/stock/` installs Gh0st's shell and apps on M5's official system
+(`install.sh`, root part `install-system.sh`, `desktop.sh`, `camera.sh`,
+`trim.sh`, `rollback.sh`). `zerospace/image/` builds a flashable image from
+M5's newest one with the same steps (`customize.sh`, `build.sh`).
+
+GitHub builds both on every push to `zerospace`:
+
+1. `stock-bundle.yml` builds the programs (and the camera helper against
+   M5's libcamera, in Debian trixie) and publishes the `stock-test`
+   release, which Settings > Updates installs.
+2. It then starts `zerospace-image.yml`, which builds the image from that
+   bundle and publishes the `zerospace-image` release.
+
+So a change pushed here reaches both the update and the image.
+
+## Done
+
+NOVA palette, Tailscale, Bluetooth and Wi-Fi order, microphone pages, SSH
+keys only, Alt+Tab, the Space look and pixel font, moving apps, uninstall,
+Esc hold, keyring at start, port power, default apps, the HDMI desktop and
+mirror, the Terminal's copy bank and phone page, the camera with film looks,
+time-lapse and looks on shots already taken, updates from GitHub, and the
+image.
+
+## Next
+
+- Stabilization for the camera (picture and gyro).
+- Our own apps in the image.

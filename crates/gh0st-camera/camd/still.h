@@ -14,6 +14,10 @@ namespace camd {
 bool saveJpeg(const Yuv420 &img, const ShotMeta &meta, int quality, const std::string &path,
               std::string &why);
 
+// A JPEG back as full-range YUV420, as the ISP gives a still: to put a
+// look on a photo already taken.
+bool loadJpeg(const std::string &path, Yuv420 &img, std::string &why);
+
 // A box-filtered copy of `img` at w x h.
 Yuv420 shrink(const Yuv420 &img, int w, int h);
 

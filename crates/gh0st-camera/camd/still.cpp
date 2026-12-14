@@ -335,4 +335,62 @@ Yuv420 viewToYuv(const View &v)
     return out;
 }
 
+bool loadJpeg(const std::string &path, Yuv420 &img, std::string &why)
+{
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) {
+        why = strerror(errno);
+        return false;
+    }
+    jpeg_decompress_struct d;
+    jpeg_error_mgr err;
+    d.err = jpeg_std_error(&err);
+    err.error_exit = onJpegError;
+    try {
+        jpeg_create_decompress(&d);
+        jpeg_stdio_src(&d, f);
+        jpeg_read_header(&d, TRUE);
+        d.out_color_space = JCS_RGB;
+        jpeg_start_decompress(&d);
+        const int w = int(d.output_width), h = int(d.output_height);
+        if (w <= 0 || h <= 0 || size_t(w) * h > (size_t(1) << 26))
+            throw 0;
+        img.resize(w, h);
+        // Two rows at a time: one row of chroma, averaged over 2x2.
+        std::vector<uint8_t> rows(size_t(w) * 3 * 2);
+        for (int y = 0; y < h; y += 2) {
+            JSAMPROW r0 = rows.data(), r1 = rows.data() + size_t(w) * 3;
+            jpeg_read_scanlines(&d, &r0, 1);
+            if (y + 1 < h)
+                jpeg_read_scanlines(&d, &r1, 1);
+            else
+                memcpy(r1, r0, size_t(w) * 3);
+            for (int dy = 0; dy < 2 && y + dy < h; dy++) {
+                const uint8_t *p = dy ? r1 : r0;
+                uint8_t *Y = &img.y[size_t(y + dy) * w];
+                for (int x = 0; x < w; x++)
+                    Y[x] = clamp8(int(0.299f * p[3 * x] + 0.587f * p[3 * x + 1] + 0.114f * p[3 * x + 2] + 0.5f));
+            }
+            for (int cx = 0; cx < img.cw(); cx++) {
+                int x0 = 2 * cx, x1 = std::min(2 * cx + 1, w - 1);
+                float r = (r0[3 * x0] + r0[3 * x1] + r1[3 * x0] + r1[3 * x1]) / 4.0f;
+                float g = (r0[3 * x0 + 1] + r0[3 * x1 + 1] + r1[3 * x0 + 1] + r1[3 * x1 + 1]) / 4.0f;
+                float b = (r0[3 * x0 + 2] + r0[3 * x1 + 2] + r1[3 * x0 + 2] + r1[3 * x1 + 2]) / 4.0f;
+                size_t at = size_t(y / 2) * img.cw() + cx;
+                img.u[at] = clamp8(int(-0.168736f * r - 0.331264f * g + 0.5f * b + 128.5f));
+                img.v[at] = clamp8(int(0.5f * r - 0.418688f * g - 0.081312f * b + 128.5f));
+            }
+        }
+        jpeg_finish_decompress(&d);
+        jpeg_destroy_decompress(&d);
+        fclose(f);
+        return true;
+    } catch (...) {
+        jpeg_destroy_decompress(&d);
+        fclose(f);
+        why = "not a JPEG this can read";
+        return false;
+    }
+}
+
 } // namespace camd

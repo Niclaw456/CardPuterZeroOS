@@ -560,4 +560,25 @@ void lookTable(const Look &k, std::vector<uint16_t> &table)
     }
 }
 
+bool writeCube(const Look &k, const std::string &path)
+{
+    std::string part = path + ".part";
+    FILE *f = fopen(part.c_str(), "w");
+    if (!f)
+        return false;
+    const int n = 33;
+    fprintf(f, "TITLE \"%s\"\nLUT_3D_SIZE %d\n", k.id.c_str(), n);
+    // Red changes fastest, as the format has it.
+    for (int b = 0; b < n; b++)
+        for (int g = 0; g < n; g++)
+            for (int r = 0; r < n; r++) {
+                int R = r * 255 / (n - 1), G = g * 255 / (n - 1), B = b * 255 / (n - 1);
+                if (k.on)
+                    lookRgb(k, R, G, B);
+                fprintf(f, "%.4f %.4f %.4f\n", R / 255.0, G / 255.0, B / 255.0);
+            }
+    bool ok = fclose(f) == 0;
+    return ok && rename(part.c_str(), path.c_str()) == 0;
+}
+
 } // namespace camd

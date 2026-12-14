@@ -66,6 +66,8 @@ public:
         uint64_t t0;
         // A video's poster: saved without a word to the app.
         bool quiet = false;
+        // A photo already taken, read here: a copy with another look.
+        std::string src;
     };
     struct Done {
         std::string path;
@@ -73,6 +75,8 @@ public:
         std::string why;
         uint64_t ms;
         bool quiet;
+        // A copy with a look (`relook`), answered as such.
+        bool relook = false;
     };
 
     explicit Worker(int wake) : wake_(wake) {}
@@ -131,10 +135,20 @@ private:
                 jobs_.pop_front();
                 busy_ = 1;
             }
-            Done d{j.path, false, "", 0, j.quiet};
+            Done d{j.path, false, "", 0, j.quiet, !j.src.empty()};
+            if (!j.src.empty() && !loadJpeg(j.src, j.img, d.why)) {
+                d.ms = nowMs() - j.t0;
+                std::lock_guard<std::mutex> l(mu_);
+                done_.push_back(std::move(d));
+                busy_ = 0;
+                (void)!::write(wake_, "j", 1);
+                continue;
+            }
             if (!j.quiet)
                 lookYuv(j.img, j.look, uint32_t(j.t0));
             d.ok = saveJpeg(j.img, j.meta, j.quality, j.path, d.why);
+            // A photo has its look already: none for the next.
+            j.img = Yuv420{};
             d.ms = nowMs() - j.t0;
             {
                 std::lock_guard<std::mutex> l(mu_);
@@ -277,7 +291,9 @@ private:
         while (worker_.take(d)) {
             if (d.quiet)
                 continue;
-            if (d.ok)
+            if (d.relook)
+                say({"relook", d.ok ? "ok" : "err", d.path, d.ok ? std::to_string(d.ms) : d.why});
+            else if (d.ok)
                 say({"shot", "ok", d.path, std::to_string(d.ms)});
             else
                 say({"shot", "err", d.path, d.why});
@@ -537,6 +553,24 @@ private:
                 out.push_back(s.desc);
             }
             say(out);
+        } else if (verb == "relook") {
+            // `relook <src> <dst> <look>`: a copy of a photo with a look,
+            // on the worker, answered `relook ok|err <dst> ...`.
+            if (worker_.pending() >= MAX_PENDING) {
+                say({"relook", "err", at(2), "busy"});
+            } else {
+                Worker::Job j;
+                j.src = at(1);
+                j.path = at(2);
+                j.look = lookFor(at(3));
+                j.quality = ctl_.quality;
+                j.t0 = nowMs();
+                worker_.push(std::move(j));
+            }
+        } else if (verb == "cube") {
+            // `cube <look> <path>`: the look for a video, as ffmpeg's lut3d.
+            bool ok = writeCube(lookFor(at(1)), at(2));
+            say({"cube", ok ? "ok" : "err", at(2)});
         } else if (verb == "play") {
             play(m);
         } else if (verb == "thumb") {
@@ -551,6 +585,16 @@ private:
             float cy = m.size() > 6 ? strtof(at(6).c_str(), nullptr) : 0.5f;
             if (w > 0 && h > 0 && size_t(w) * h <= ring_.slotPx() &&
                 jpegTo565(src, w, h, zoom, cx, cy, px)) {
+                // A look to try on before saving a copy with it.
+                if (m.size() > 7 && !at(7).empty()) {
+                    Look k = lookFor(at(7));
+                    if (k.on) {
+                        std::vector<uint16_t> table;
+                        lookTable(k, table);
+                        for (auto &p : px)
+                            p = table[p];
+                    }
+                }
                 uint32_t slot = ring_.slots() - 1;
                 uint32_t seq = ring_.write(slot, w, h, [&](uint16_t *dst) {
                     memcpy(dst, px.data(), px.size() * 2);

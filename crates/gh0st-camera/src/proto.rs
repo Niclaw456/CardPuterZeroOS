@@ -95,6 +95,19 @@ pub enum Cmd {
         zoom: f32,
         cx: f32,
         cy: f32,
+        /// A look tried on, by id; empty for the picture as it is.
+        look: String,
+    },
+    /// A copy of the photo `src` at `dst` with `look`, answered `relook`.
+    Relook {
+        src: String,
+        dst: String,
+        look: String,
+    },
+    /// `look` as ffmpeg's lut3d .cube at `path`, answered `cube`.
+    Cube {
+        look: String,
+        path: String,
     },
 }
 
@@ -192,6 +205,16 @@ pub enum Event {
         w: u16,
         h: u16,
     },
+    /// The copy `relook` asked for is saved, or not and why.
+    Relook {
+        path: String,
+        result: Result<u32, String>,
+    },
+    /// The .cube `cube` asked for is written, or not.
+    Cube {
+        path: String,
+        ok: bool,
+    },
     Error(Fault),
 }
 
@@ -239,15 +262,24 @@ impl Cmd {
                 zoom,
                 cx,
                 cy,
-            } => v(&[
-                "thumb",
-                path,
-                &w.to_string(),
-                &h.to_string(),
-                &zoom.to_string(),
-                &cx.to_string(),
-                &cy.to_string(),
-            ]),
+                look,
+            } => {
+                let mut f: Vec<String> = v(&[
+                    "thumb",
+                    path,
+                    &w.to_string(),
+                    &h.to_string(),
+                    &zoom.to_string(),
+                    &cx.to_string(),
+                    &cy.to_string(),
+                ]);
+                if !look.is_empty() {
+                    f.push(look.clone());
+                }
+                f
+            }
+            Cmd::Relook { src, dst, look } => v(&["relook", src, dst, look]),
+            Cmd::Cube { look, path } => v(&["cube", look, path]),
         }
     }
 
@@ -292,6 +324,16 @@ impl Cmd {
                 zoom: num(f.get(4)).unwrap_or(1.0),
                 cx: num(f.get(5)).unwrap_or(0.5),
                 cy: num(f.get(6)).unwrap_or(0.5),
+                look: s(7).unwrap_or("").into(),
+            },
+            ("relook", Some(src)) => Cmd::Relook {
+                src: src.into(),
+                dst: s(2)?.into(),
+                look: s(3)?.into(),
+            },
+            ("cube", Some(look)) => Cmd::Cube {
+                look: look.into(),
+                path: s(2)?.into(),
             },
             _ => return None,
         })
@@ -345,6 +387,15 @@ impl Event {
                 w,
                 h,
             } => put(&[&"thumb", path, slot, seq, w, h]),
+            Event::Relook {
+                path,
+                result: Ok(ms),
+            } => put(&[&"relook", &"ok", path, ms]),
+            Event::Relook {
+                path,
+                result: Err(e),
+            } => put(&[&"relook", &"err", path, e]),
+            Event::Cube { path, ok } => put(&[&"cube", &if *ok { "ok" } else { "err" }, path]),
             Event::Error(e) => match e {
                 Fault::NoCamera => put(&[&"error", &"nocamera"]),
                 Fault::NoMemory => put(&[&"error", &"nomem"]),
@@ -417,6 +468,17 @@ impl Event {
                 w: num(n(4))?,
                 h: num(n(5))?,
             },
+            "relook" => Event::Relook {
+                path: s(2)?.into(),
+                result: match s(1)? {
+                    "ok" => Ok(num(n(3)).unwrap_or(0)),
+                    _ => Err(s(3).unwrap_or("").into()),
+                },
+            },
+            "cube" => Event::Cube {
+                path: s(2)?.into(),
+                ok: s(1)? == "ok",
+            },
             "error" => Event::Error(match s(1)? {
                 "nocamera" => Fault::NoCamera,
                 "nomem" => Fault::NoMemory,
@@ -488,6 +550,25 @@ mod tests {
                 zoom: 4.0,
                 cx: 0.25,
                 cy: 0.75,
+                look: String::new(),
+            },
+            Cmd::Thumb {
+                path: "/p/x.jpg".into(),
+                w: 40,
+                h: 30,
+                zoom: 1.0,
+                cx: 0.5,
+                cy: 0.5,
+                look: "velvia".into(),
+            },
+            Cmd::Relook {
+                src: "/p/a.jpg".into(),
+                dst: "/p/b.jpg".into(),
+                look: "acros".into(),
+            },
+            Cmd::Cube {
+                look: "eterna".into(),
+                path: "/tmp/e.cube".into(),
             },
         ];
         for c in all {

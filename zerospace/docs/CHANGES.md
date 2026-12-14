@@ -15,6 +15,11 @@ can come from.
   tmpfiles line.
 - `scripts/deploy.sh`: copies and installs the unit like the Store's.
 
+## The front page
+
+- `README.md`: ZeroSpace's, in place of Gh0st OS's (which credits it).
+  Take upstream's README changes by hand, or keep ours on merge.
+
 ## New files only
 
 - `packaging/palettes/NOVA.palette`: the NOVA theme. It passes upstream's own

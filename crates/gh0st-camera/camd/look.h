@@ -70,6 +70,8 @@ inline void lookRgb(const Look &k, int &r, int &g, int &b)
 // The still, in place: full-range BT.601 YUV420, as the ISP gives it.
 // `seed` varies the grain from shot to shot.
 void lookYuv(Yuv420 &img, const Look &k, uint32_t seed);
+// The look as a 33x33x33 .cube for ffmpeg's lut3d: a video takes it.
+bool writeCube(const Look &k, const std::string &path);
 // RGB565 to RGB565 for the preview: 65,536 entries.
 void lookTable(const Look &k, std::vector<uint16_t> &table);
 

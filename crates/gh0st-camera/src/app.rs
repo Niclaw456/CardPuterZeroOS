@@ -79,6 +79,8 @@ const SEEK: u32 = 31;
 /// A pointer press on the light's slider.
 const EV_SLIDER: u32 = 32;
 const LAPSE: u32 = 33;
+const TRY_LOOK: u32 = 34;
+const SAVE_LOOK: u32 = 35;
 
 /// How long recording waits for its start sound, so the film doesn't catch
 /// it: the shell's sound player takes up to 190 ms to open, and the beep
@@ -176,6 +178,66 @@ enum Phase {
     Live,
     /// The camera can't be used: why.
     Failed(&'static str),
+}
+
+/// A video saved again with a look: the helper writes the look as a
+/// .cube, then ffmpeg applies it, on the VPU's encoder or, if that fails,
+/// in software.
+struct Edit {
+    src: PathBuf,
+    dst: PathBuf,
+    cube: PathBuf,
+    look: usize,
+    job: Option<Job>,
+    software: bool,
+}
+
+impl Edit {
+    fn part(&self) -> PathBuf {
+        let mut p = self.dst.clone().into_os_string();
+        p.push(".part");
+        PathBuf::from(p)
+    }
+
+    fn argv(&self) -> Vec<String> {
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let mut a: Vec<String> = [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+        ]
+        .iter()
+        .map(|x| x.to_string())
+        .collect();
+        a.push(s(&self.src));
+        a.push("-vf".into());
+        a.push(format!("lut3d=file={}", s(&self.cube)));
+        let enc: &[&str] = if self.software {
+            &["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+        } else {
+            &["-c:v", "h264_v4l2m2m", "-b:v", "8M"]
+        };
+        a.extend(enc.iter().map(|x| x.to_string()));
+        for x in [
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "copy",
+            "-f",
+            "mp4",
+            "-progress",
+            "pipe:1",
+            "-nostats",
+        ] {
+            a.push(x.into());
+        }
+        a.push(s(&self.part()));
+        a
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +338,10 @@ pub struct Camera {
     /// Recording starts when this fires, after its sound.
     rec_wait: Option<Timer>,
     play: Option<Playback>,
+    /// A look tried on the shot in review (LOOKS), 0 for none.
+    try_look: usize,
+    /// A video being saved again with a look, by ffmpeg.
+    edit: Option<Edit>,
     count: Option<(u8, Timer)>,
     free: Option<u64>,
     shots: Vec<Shot>,
@@ -332,6 +398,8 @@ impl Camera {
             rec: None,
             rec_wait: None,
             play: None,
+            try_look: 0,
+            edit: None,
             count: None,
             free: None,
             shots: Vec::new(),
@@ -437,6 +505,10 @@ impl Camera {
             }
             For::Last => self.asks.retain(|a| a.what != For::Last),
         }
+        let look = match what {
+            For::Full => self.trial(),
+            _ => String::new(),
+        };
         let cmd = Cmd::Thumb {
             path: path.to_string_lossy().into_owned(),
             w: size.0,
@@ -444,6 +516,7 @@ impl Camera {
             zoom,
             cx: centre.0,
             cy: centre.1,
+            look,
         };
         self.asks.push(Ask { what, path, cmd });
         self.next_ask();
@@ -488,6 +561,96 @@ impl Camera {
             self.full.centre(),
         );
         self.context = format!("{} of {}", self.tiles.at() + 1, self.shots.len());
+    }
+
+    /// The look tried on in review, as the helper names it; empty for none.
+    fn trial(&self) -> String {
+        match self.try_look {
+            0 => String::new(),
+            i => LOOKS[i].0.to_string(),
+        }
+    }
+
+    /// Saves a copy of the shot in review with the look tried on: a photo
+    /// by the helper, a video by ffmpeg.
+    fn save_with_look(&mut self, cx: &mut Cx) {
+        let Some(shot) = self.shots.get(self.tiles.at()).cloned() else {
+            return;
+        };
+        if self.try_look == 0 || self.edit.is_some() {
+            return;
+        }
+        let name = LOOKS[self.try_look].2;
+        let look = LOOKS[self.try_look].0.to_string();
+        if shot.kind == Kind::Photo {
+            let dst = files::fresh(&self.dir, "CAM", "jpg", files::now(), &self.saving);
+            self.saving.push(dst.clone());
+            self.send(Cmd::Relook {
+                src: shot.path.to_string_lossy().into_owned(),
+                dst: dst.to_string_lossy().into_owned(),
+                look,
+            });
+            cx.toast(&format!("Saving a copy with {name}"));
+            return;
+        }
+        let dst = files::fresh(&self.dir, "VID", "mp4", files::now(), &[]);
+        let cube = self.dir.join(".look.cube");
+        self.send(Cmd::Cube {
+            look,
+            path: cube.to_string_lossy().into_owned(),
+        });
+        self.edit = Some(Edit {
+            src: shot.path,
+            dst,
+            cube,
+            look: self.try_look,
+            job: None,
+            software: false,
+        });
+        cx.busy(&format!("Saving a copy with {name}"));
+    }
+
+    /// The edit's ffmpeg ended: the copy is done, or tried again in
+    /// software, or given up.
+    fn edit_done(&mut self, code: Option<i32>, cx: &mut Cx) {
+        let Some(mut e) = self.edit.take() else {
+            return;
+        };
+        if code == Some(0) && std::fs::rename(e.part(), &e.dst).is_ok() {
+            let _ = std::fs::remove_file(&e.cube);
+            cx.idle();
+            cx.toast(&format!("Saved a copy with {}", LOOKS[e.look].2));
+            self.refresh();
+            return;
+        }
+        let _ = std::fs::remove_file(e.part());
+        if !e.software {
+            // The VPU's encoder refused: the CPU's, slower.
+            e.software = true;
+            let argv = e.argv();
+            let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+            e.job = Some(cx.spawn(&refs));
+            self.edit = Some(e);
+            return;
+        }
+        let _ = std::fs::remove_file(&e.cube);
+        cx.idle();
+        cx.toast_tone(Tone::Critical, "The copy wasn't saved");
+    }
+
+    /// In review: try a look on the shot, and save a copy with it.
+    fn look_commands(&self, c: &mut Commands) {
+        let busy = self.edit.is_some() || self.play.is_some();
+        c.add(
+            Command::choice(TRY_LOOK, "Try a look", LOOKS[self.try_look].2)
+                .keys("l")
+                .enabled(!busy),
+        );
+        c.add(
+            Command::action(SAVE_LOOK, "Save a copy with it")
+                .keys("s")
+                .enabled(!busy && self.try_look > 0),
+        );
     }
 
     /// Shows the selected shot whole, fitted.
@@ -681,6 +844,37 @@ impl Camera {
                 self.answered(&path, pic);
             }
             Event::NoThumb { path } => self.answered(&path, Picture::default()),
+            Event::Relook { path, result } => {
+                self.saving
+                    .retain(|p| p.as_path() != std::path::Path::new(&path));
+                match result {
+                    Ok(_) => {
+                        cx.toast("Saved a copy with the look");
+                        self.refresh();
+                    }
+                    Err(e) => {
+                        eprintln!("gh0st-camera: {path}: {e}");
+                        cx.toast_tone(Tone::Critical, "The copy wasn't saved");
+                    }
+                }
+            }
+            Event::Cube { ok, .. } => {
+                let argv = self.edit.as_ref().map(Edit::argv);
+                match (ok, argv) {
+                    (true, Some(argv)) => {
+                        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+                        let job = cx.spawn(&refs);
+                        if let Some(e) = &mut self.edit {
+                            e.job = Some(job);
+                        }
+                    }
+                    _ => {
+                        self.edit = None;
+                        cx.idle();
+                        cx.toast_tone(Tone::Critical, "The copy wasn't saved");
+                    }
+                }
+            }
             Event::NoMic(why) => {
                 eprintln!("gh0st-camera: no microphone: {why}");
                 cx.toast_tone(Tone::Warning, "Recording without sound");
@@ -755,6 +949,7 @@ impl Camera {
                                 zoom: self.full.zoom(),
                                 cx: self.full.centre().0,
                                 cy: self.full.centre().1,
+                                look: self.trial(),
                             })
                     {
                         self.full_pic = pic;
@@ -1543,6 +1738,28 @@ impl Page for Camera {
         cx.redraw();
     }
 
+    /// ffmpeg saving a video with a look: how far, then done.
+    fn job(&mut self, job: Job, event: JobEvent, cx: &mut Cx) {
+        let Some(e) = &self.edit else {
+            return;
+        };
+        if e.job != Some(job) {
+            return;
+        }
+        match event {
+            JobEvent::Line(l) => {
+                // `out_time=00:00:12.345678`, once a second or so.
+                if let Some(t) = l.strip_prefix("out_time=") {
+                    let t = t.split('.').next().unwrap_or(t).trim_start_matches("00:");
+                    let how = if e.software { ", slowly" } else { "" };
+                    cx.busy(&format!("Saving a copy with {}{how}: {t}", LOOKS[e.look].2));
+                }
+            }
+            JobEvent::Done(code) => self.edit_done(code, cx),
+            _ => {}
+        }
+    }
+
     fn timer(&mut self, t: Timer, cx: &mut Cx) {
         if self.rec_wait == Some(t) {
             self.rec_wait = None;
@@ -1581,6 +1798,7 @@ impl Page for Camera {
                 self.stop_play();
                 self.view = View::Gallery;
                 self.info = false;
+                self.try_look = 0;
                 self.full_pic = Picture::default();
                 self.asks.retain(|a| a.what != For::Full);
                 self.want_tiles();
@@ -1675,6 +1893,7 @@ impl Page for Camera {
             c.add(Command::action(AHEAD, "Ahead 5 s").keys_only());
             c.add(Command::action(INFO, "Details"));
             c.add(Command::action(DELETE, "Delete"));
+            self.look_commands(c);
             return;
         }
         if self.view == View::Full {
@@ -1700,6 +1919,7 @@ impl Page for Camera {
             c.add(Command::action(ZOOM_OUT, "Zoom out").keys_only());
             c.add(Command::action(ZOOM_IN, "Zoom in").keys_only());
             c.add(Command::action(INFO, "Details").keys("Enter").keys_only());
+            self.look_commands(c);
             return;
         }
         c.group("Shoot");
@@ -1911,6 +2131,18 @@ impl Page for Camera {
                 }
             }
             INFO => self.info = !self.info,
+            TRY_LOOK => {
+                let n = LOOKS.len();
+                self.try_look = if fwd {
+                    (self.try_look + 1) % n
+                } else {
+                    (self.try_look + n - 1) % n
+                };
+                cx.toast(LOOKS[self.try_look].2);
+                self.full_pic = Picture::default();
+                self.want_full();
+            }
+            SAVE_LOOK => self.save_with_look(cx),
             _ => {}
         }
         if !matches!(
