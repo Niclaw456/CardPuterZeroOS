@@ -51,6 +51,8 @@ jobs:
           cp packaging/applications/{keyring,keyboard,files,text,store,settings,terminal,update,desktop}.desktop "$b/applications/"
           cp packaging/palettes/*.palette "$b/palettes/"
           install -D -m 644 -t "$b/fonts" assets/fonts/Inter.ttf assets/fonts/JetBrainsMono.ttf
+          install -D -m 644 -t "$b/term-web" packaging/term-web/*
+          install -D -m 644 -t "$b/term-web" packaging/systemd/term-web/gh0st-term-web.service
           cp -r packaging/systemd/update packaging/systemd/store packaging/systemd/deb packaging/systemd/keyring "$b/"
           cp packaging/systemd/APPLaunch.service.d/gh0st.conf "$b/systemd/APPLaunch-gh0st.conf"
           cp packaging/systemd/fb_load.service.d/gh0st.conf "$b/systemd/fb_load-gh0st.conf"

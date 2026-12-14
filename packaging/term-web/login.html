@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZeroSpace Terminal - log in</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="stylesheet" href="/static/app.css?v={{v}}">
+</head>
+<body class="login">
+<form method="post" action="/login" class="card">
+  <img src="/static/icon.png" alt="" width="72" height="72">
+  <h1>ZeroSpace Terminal</h1>
+  <p>Enter the access code shown on your Cardputer<br>
+     <span class="hint">Terminal &rarr; Esc &rarr; Phone</span></p>
+  <input name="code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+         placeholder="abcd-efgh" autofocus required maxlength="20">
+  <button type="submit">Log in</button>
+  <p class="error">{{error}}</p>
+</form>
+</body>
+</html>

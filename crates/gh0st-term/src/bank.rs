@@ -65,7 +65,7 @@ fn num(v: Option<&Value>) -> f64 {
 }
 
 /// A JSON string, escaped.
-fn quote(s: &str, out: &mut String) {
+pub fn quote(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {

@@ -1,0 +1,8 @@
+[Unit]
+Description=The Terminal's phone page (gh0st-term --web)
+Documentation=file:///usr/share/doc/gh0st/terminal.md
+
+[Service]
+ExecStart=/usr/bin/gh0st-term --web
+# A port in use ends it at once: the Terminal's Phone page says so.
+Restart=no

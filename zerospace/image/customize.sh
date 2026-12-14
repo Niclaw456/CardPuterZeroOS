@@ -18,6 +18,11 @@ ln -f /usr/bin/gh0st /usr/libexec/gh0st-helper
 echo "== Apps, palettes, services"
 install -d /usr/share/gh0st/applications /usr/share/gh0st/palettes
 install -m 644 applications/*.desktop /usr/share/gh0st/applications/
+# The Terminal's phone page: its files and its user unit.
+install -d /usr/share/gh0st/term-web
+install -m 644 term-web/*.html term-web/*.js term-web/*.css term-web/*.png term-web/LICENSE.xterm \
+    term-web/README.md /usr/share/gh0st/term-web/
+install -D -m 644 term-web/gh0st-term-web.service /usr/lib/systemd/user/gh0st-term-web.service
 install -m 644 palettes/*.palette /usr/share/gh0st/palettes/
 install -m 644 keyring/gh0st-keyring.tmpfiles /usr/lib/tmpfiles.d/gh0st-keyring.conf
 install -m 644 -t /usr/lib/systemd/system update/*.service update/*.timer store/*.service deb/*.service

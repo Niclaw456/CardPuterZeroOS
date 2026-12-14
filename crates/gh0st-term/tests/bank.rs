@@ -10,7 +10,7 @@ fn save_from_select_mode_then_paste_from_the_bank() {
     let home = std::env::temp_dir().join(format!("gh0st-term-bank-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
-    // SAFETY: this test binary runs one test, so nothing reads HOME meanwhile.
+    // SAFETY: the other test here reads no HOME of its own.
     unsafe { std::env::set_var("HOME", &home) };
     let opts = Options {
         command: Some(vec![
@@ -39,4 +39,34 @@ fn save_from_select_mode_then_paste_from_the_bank() {
     assert_ne!(d.title(), "Copy bank");
     assert_eq!(Bank::open(file).entries[0].uses, 1);
     std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn the_phone_page_opens_from_scroll_mode() {
+    let opts = Options {
+        command: Some(vec!["/bin/sh".into(), "-c".into(), "exec cat".into()]),
+        sysplause: false,
+        dir: None,
+    };
+    let mut d = Driver::new(Term::new(opts));
+    d.pump(200);
+    d.keys("fn+space\na");
+    assert_eq!(d.title(), "Phone");
+    d.pump(500);
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+}
+
+#[test]
+fn the_phone_page_shows_a_qr_code_when_on() {
+    let mut d = Driver::new(gh0st_term::phone::Phone::showing_on(
+        "192.168.1.42",
+        8080,
+        "abcd-efgh",
+    ));
+    d.pump(100);
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+    if let Some(dir) = std::env::var_os("GH0ST_SHOTS") {
+        d.save(&std::path::Path::new(&dir).join("phone.png"))
+            .unwrap();
+    }
 }

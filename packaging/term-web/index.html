@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c2026">
+<title>ZeroSpace Terminal</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="stylesheet" href="/static/xterm.css?v={{v}}">
+<link rel="stylesheet" href="/static/app.css?v={{v}}">
+</head>
+<body class="app">
+<header>
+  <span id="dot" class="dot" title="connection"></span>
+  <b>ZeroSpace Terminal</b>
+  <span class="grow"></span>
+  <button id="smaller" title="Smaller text">A&minus;</button>
+  <button id="bigger" title="Bigger text">A+</button>
+  <button id="textbtn" title="Show the screen as text you can select and copy">Copy</button>
+  <button id="bankbtn" title="Copy bank">Bank</button>
+  <form method="post" action="/logout"><button title="Log out">Exit</button></form>
+</header>
+
+<div id="termwrap">
+  <main id="term"></main>
+  <div id="scrollbtns">
+    <button id="pgup" title="Scroll up one page">&#9650;</button>
+    <button id="pgdn" title="Scroll down one page">&#9660;</button>
+  </div>
+  <button id="latest" hidden title="Jump back to the newest output">&#8595; Latest</button>
+</div>
+
+<nav id="keys">
+  <button data-k="esc">Esc</button>
+  <button data-k="tab">Tab</button>
+  <button data-k="ctrl" id="ctrlkey">Ctrl</button>
+  <button data-k="up">&uarr;</button>
+  <button data-k="down">&darr;</button>
+  <button data-k="left">&larr;</button>
+  <button data-k="right">&rarr;</button>
+  <button data-k="^c">^C</button>
+  <button data-k="^d">^D</button>
+  <button data-k="^z">^Z</button>
+  <button data-k="^l">^L</button>
+  <button data-t="|">|</button>
+  <button data-t="~">~</button>
+  <button data-t="/">/</button>
+  <button data-t="-">-</button>
+</nav>
+
+<form id="bar" autocomplete="off">
+  <textarea id="cmd" rows="3" placeholder="Type or paste a command here"
+            autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+  <div class="barbtns">
+    <button type="submit" id="run" class="primary" title="Type it and press Enter">&#9654; Run</button>
+    <button type="button" id="insert" title="Type it without pressing Enter">Type</button>
+    <button type="button" id="save" title="Save to the Cardputer's copy bank">&#9734; Save</button>
+    <button type="button" id="bigbox" title="Make the box bigger or smaller">&#8661; Big</button>
+    <button type="button" id="clearbox" title="Empty the box">&#10005;</button>
+  </div>
+</form>
+
+<section id="bank" class="drawer" hidden>
+  <div class="drawerhead">
+    <b>Copy bank</b> <span class="hint">shared with the Cardputer (Ctrl+V)</span>
+    <span class="grow"></span><button class="close">&times;</button>
+  </div>
+  <ul id="banklist"></ul>
+  <p class="hint pad">Tap an entry to put it in the command box. &#9734; saves the box to the bank.</p>
+</section>
+
+<section id="textview" class="drawer" hidden>
+  <div class="drawerhead">
+    <b>Screen as text</b> <span class="hint">long-press to select</span>
+    <span class="grow"></span>
+    <button id="copyall">Copy all</button>
+    <button class="close">&times;</button>
+  </div>
+  <textarea id="screentext" readonly></textarea>
+</section>
+
+<div id="toast" hidden></div>
+
+<script src="/static/xterm.js?v={{v}}"></script>
+<script src="/static/addon-fit.js?v={{v}}"></script>
+<script src="/static/app.js?v={{v}}"></script>
+</body>
+</html>

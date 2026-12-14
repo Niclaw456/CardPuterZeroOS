@@ -80,7 +80,7 @@ impl Page for BankPage {
     fn commands(&self, c: &mut Commands) {
         let any = !self.bank.entries.is_empty();
         if any {
-            c.add(Command::action(PIN, "Pin").keys("i").chip(6, "pin", "Pin"));
+            c.add(Command::action(PIN, "Pin").keys("i").chip(5, "pin", "Pin"));
             c.add(
                 Command::action(DELETE, "Delete")
                     .keys("d")

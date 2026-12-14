@@ -1,0 +1,84 @@
+:root {
+  --bg: #12151a; --panel: #1c2026; --line: #2c323b; --text: #e6e9ee; --dim: #8a93a0;
+  --cyan: #38d2e6; --amber: #ffb830; --red: #ff5c5c; --green: #3ddc84;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 10px; min-height: 36px; touch-action: manipulation; }
+button:active { background: var(--line); }
+button.primary { background: var(--cyan); color: #04161a; border-color: var(--cyan); font-weight: 600; }
+.hint { color: var(--dim); font-size: 13px; }
+.grow { flex: 1; }
+.pad { padding: 0 12px 12px; }
+
+/* ---------- login ---------- */
+body.login { display: flex; align-items: center; justify-content: center; padding: 16px; }
+.card { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; padding: 24px; text-align: center; }
+.card h1 { margin: 8px 0 4px; font-size: 22px; }
+.card input { width: 100%; font: 22px/1 ui-monospace, Menlo, Consolas, monospace; text-align: center;
+  letter-spacing: 2px; padding: 12px; margin: 12px 0; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); }
+.card button { width: 100%; min-height: 46px; background: var(--cyan); color: #04161a; font-weight: 600; }
+.error { color: var(--red); min-height: 1.4em; margin: 12px 0 0; }
+
+/* ---------- app ---------- */
+body.app { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+header { display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+  padding-top: max(6px, env(safe-area-inset-top)); background: var(--panel); border-bottom: 1px solid var(--line); }
+header form { margin: 0; }
+header button { padding: 4px 9px; min-height: 32px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); flex: none; }
+.dot.on { background: var(--green); }
+#termwrap { flex: 1; min-height: 0; position: relative; display: flex; }
+#term { flex: 1; min-width: 0; min-height: 0; touch-action: none; padding: 4px 0 0 4px; background: #000; }
+#term .xterm { height: 100%; }
+
+#keys { display: flex; gap: 5px; padding: 6px; overflow-x: auto; background: var(--panel);
+  border-top: 1px solid var(--line); scrollbar-width: none; }
+#keys::-webkit-scrollbar { display: none; }
+#keys button { flex: none; min-width: 42px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+#keys button.armed { background: var(--amber); color: #1a1200; border-color: var(--amber); }
+
+#bar { display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+#cmd { width: 100%; resize: none; min-height: 84px; max-height: 40dvh; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  font: 16px/1.35 ui-monospace, Menlo, Consolas, monospace; }   /* 16px stops iPhone zooming in */
+#cmd:focus { outline: none; border-color: var(--cyan); }
+body.bigbox #cmd { height: 45dvh !important; max-height: 45dvh; }
+.barbtns { display: flex; gap: 6px; }
+.barbtns button { min-height: 44px; flex: 1; padding: 6px 4px; }
+.barbtns button.primary { flex: 1.6; }
+#clearbox { flex: 0.6; }
+
+.drawer { position: fixed; left: 0; right: 0; bottom: 0; max-height: 75dvh; display: flex; flex-direction: column;
+  background: var(--panel); border-top: 2px solid var(--cyan); border-radius: 14px 14px 0 0; z-index: 10;
+  box-shadow: 0 -8px 30px rgba(0,0,0,.5); }
+.drawer[hidden] { display: none; }
+.drawerhead { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+#banklist { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+#banklist li { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+#banklist li .txt { flex: 1; min-width: 0; font: 14px/1.35 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap; word-break: break-all; max-height: 5.4em; overflow: hidden; }
+#banklist li .tag { flex: none; font-size: 12px; color: var(--dim); min-width: 34px; padding-top: 2px; }
+#banklist li .tag.new { color: var(--cyan); }
+#banklist li .tag.pin { color: var(--amber); }
+#banklist li button { flex: none; min-height: 30px; padding: 2px 8px; }
+#banklist .empty { color: var(--dim); justify-content: center; }
+#screentext { flex: 1; min-height: 50dvh; margin: 0; border: 0; padding: 10px 12px; resize: none;
+  background: #000; color: var(--text); font: 13px/1.35 ui-monospace, Menlo, Consolas, monospace; }
+
+#toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: var(--amber);
+  color: #1a1200; padding: 8px 14px; border-radius: 20px; z-index: 20; font-weight: 600; }
+
+/* scroll buttons over the right edge of the terminal */
+#scrollbtns { position: absolute; right: 6px; bottom: 8px; display: flex; flex-direction: column; gap: 8px; z-index: 5; }
+#scrollbtns button { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 16px;
+  background: rgba(28,32,38,.72); border-color: rgba(138,147,160,.45); }
+#latest { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5;
+  background: var(--cyan); color: #04161a; border-color: var(--cyan); font-weight: 600;
+  border-radius: 20px; padding: 6px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.6); }
+#latest[hidden] { display: none; }

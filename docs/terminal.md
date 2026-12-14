@@ -101,6 +101,7 @@ they fit:
 | v | Select mode, below |
 | p | Paste: the first 64 KB of the clipboard |
 | y | The copy bank |
+| a | Phone: the shell in a phone's browser |
 | o w, Tab 1-9 | New tab, close tab, go to a tab |
 | s | More settings |
 | k | Send Home |
@@ -130,6 +131,29 @@ cap of 50), `d` deletes it. Only what is saved on purpose goes in, never
 every copy, so a password copied once stays out of a file that outlives
 the lock. The file is SpaceTerm's, `~/.local/share/spaceterm/bank.json`
 (mode 600), in its format and under its lock, so both read the same bank.
+
+**Phone** (the menu, or `a` in scroll mode) serves a shell to a phone's
+browser on the same Wi-Fi: SpaceTerm's page, xterm.js with a command box,
+a key row and the copy bank. On shows a QR code that opens it logged in,
+the address and the access code; New code logs every phone out.
+
+- `gh0st-term --web` serves it, under the user unit
+  `gh0st-term-web.service`, so it keeps serving while the Terminal is
+  behind. Closing the Terminal stops it. About 3 MB, against SpaceTerm's
+  33.
+- One `poll` loop: HTTP/1.1, one request a connection, and WebSocket
+  frames, with heads, bodies and messages bounded. One shell for every
+  phone, its last 256 KB replayed to a phone that connects.
+- Settings are SpaceTerm's `~/.config/spaceterm/web.json`, so the code a
+  phone knows still works; its other keys are kept. Port 8080 by default:
+  with SpaceTerm's web UI on, ours can't start, and the page says so.
+- Safety: the code, five wrong tries lock a phone out (1 minute, doubling
+  to 30), fifty from anywhere in ten minutes lock all for five. Only
+  addresses, `.local` names and this host's name are answered, against
+  DNS rebinding; POSTs and the WebSocket must come from the page's origin.
+  Sessions are random tokens kept in memory, 30 days. Plain HTTP: not for
+  public Wi-Fi.
+- The page's files are in `/usr/share/gh0st/term-web` (`packaging/term-web`).
 
 Prompt jumps need the shell to mark its prompt with OSC 133. For bash:
 

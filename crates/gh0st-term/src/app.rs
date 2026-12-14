@@ -7,6 +7,7 @@ use crate::bank::{self, Bank, Saved};
 use crate::bankpage::BankPage;
 use crate::keys;
 use crate::panel::Panel;
+use crate::phone::Phone;
 use crate::prefs::{self, Prefs, key};
 use crate::pty::{self, Pty};
 use crate::render::{self, Colors, Cursor, Span};
@@ -158,6 +159,7 @@ mod cmd {
     pub const LINES: u32 = 58;
     pub const SAVE: u32 = 59;
     pub const BANK: u32 = 60;
+    pub const PHONE: u32 = 61;
 }
 
 /// Names of the modes in Help.
@@ -792,6 +794,10 @@ impl Term {
                 cx.settings().set_bool(key::BAR, self.bar);
             }
             cmd::SETTINGS => cx.push(Prefs::new()),
+            cmd::PHONE => {
+                self.mode = Mode::Typing;
+                cx.push(Phone::new());
+            }
             cmd::BANK => {
                 self.mode = Mode::Typing;
                 cx.push(BankPage::new(
@@ -1866,6 +1872,7 @@ impl Page for Term {
         c.add(on(Command::action(cmd::BANK, "Copy bank")
             .keys("y")
             .opens()));
+        c.add(on(Command::action(cmd::PHONE, "Phone").keys("a").opens()));
         c.group("Tabs");
         c.add(on(Command::action(cmd::NEW_TAB, "New tab").keys("o")));
         if self.tabs.len() > 1 {
@@ -1964,6 +1971,11 @@ impl Page for Term {
         self.thaw(cx);
     }
     fn stop(&mut self, cx: &mut Cx) {
+        // The phone page goes with the Terminal, as SpaceTerm's did: a
+        // shell left open to the network is one nobody remembers.
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "stop", crate::web::UNIT])
+            .spawn();
         if let Some((_, w)) = self.panel.take() {
             cx.unwatch(w);
         }
