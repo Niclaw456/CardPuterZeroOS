@@ -61,7 +61,7 @@ jobs:
             apt-get install -y -qq --no-install-recommends g++ make pkg-config libcamera-dev \
               libjpeg62-turbo-dev libavformat-dev libavcodec-dev libswscale-dev \
               libswresample-dev libavutil-dev libpulse-dev
-            make -C crates/gh0st-camera/camd O=/src/camd-out -j4 \
+            make -C crates/gh0st-camera/camd O=/src/camd-out -j4 STD=c++20 \
               CAM_CFLAGS="$(pkg-config --cflags libcamera)" CAM_LIBS="$(pkg-config --libs libcamera)"
             dpkg-query -W -f "\${Version}\n" libcamera-dev > /src/camd-out/libcamera.version
             chown -R "$(stat -c %u /src)" /src/camd-out'
