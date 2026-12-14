@@ -133,6 +133,7 @@ pub enum Setting {
     EscHold,
     /// Ask for the keyring after boot when the lock has no password.
     KeyringAsk,
+    DesktopAuto,
     /// How long dark before Wi-Fi goes off.
     DarkWifi,
     /// The built-in Ethernet chip may suspend.

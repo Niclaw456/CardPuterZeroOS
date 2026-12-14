@@ -542,6 +542,9 @@ struct Shell {
     asking_launch: Option<(App, Vec<PathBuf>)>,
     /// Its answer, once it is in: the app starts after the prompt leaves.
     launch_next: Option<(App, Vec<PathBuf>)>,
+    /// A screen was on the HDMI port when last looked: the Desktop starts
+    /// as one arrives (`gh0st.desktop.auto`).
+    hdmi: bool,
     /// A yes for this one open, by desktop file.
     grant_once: Option<String>,
     /// The prompt password under `unix_chkpwd`, and that check's pid.
@@ -806,6 +809,7 @@ impl Shell {
             prompt_app: None,
             asking_launch: None,
             launch_next: None,
+            hdmi: false,
             grant_once: None,
             prompt_input: None,
             prompt_pid: 0,
@@ -837,6 +841,7 @@ impl Shell {
         s.rescan();
         s.reload_notices(false);
         s.refresh_status();
+        s.hdmi_check();
         if on_device {
             let dir = std::env::var_os("XDG_RUNTIME_DIR")
                 .map(PathBuf::from)
@@ -2078,6 +2083,27 @@ impl Shell {
         if most > 0 { most } else { n }
     }
 
+    /// A screen just came onto the HDMI port, at boot or plugged in: the
+    /// Desktop starts with the panel mirrored there, so a broken panel
+    /// still leaves the device usable. It opens once the device is
+    /// unlocked; one already running is left alone.
+    fn hdmi_check(&mut self) {
+        let now = status::hdmi_connected(Path::new("/sys/class/drm"));
+        let arrived = now && !self.hdmi;
+        self.hdmi = now;
+        if !arrived || !self.on_device || !self.config.desktop_auto() {
+            return;
+        }
+        if self.tasks.iter().any(|t| t.id == "desktop") || self.launch_next.is_some() {
+            return;
+        }
+        let Some(app) = self.apps.iter().find(|a| a.answers_to("desktop")).cloned() else {
+            return;
+        };
+        let _ = std::fs::write(status::desktop_auto_marker(), b"");
+        self.launch_next = Some((app, Vec::new()));
+    }
+
     fn refresh_status(&mut self) {
         let (clock, at) = rt::clock_text(self.config.clock_24h());
         self.clock = clock;
@@ -2292,6 +2318,7 @@ impl Shell {
             }
             if status_changed {
                 self.refresh_status();
+                self.hdmi_check();
                 self.scan_drives();
             }
             for (i, (_, j)) in self.jobs.iter_mut().enumerate() {

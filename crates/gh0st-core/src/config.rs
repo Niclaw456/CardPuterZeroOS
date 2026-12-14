@@ -149,6 +149,10 @@ pub mod key {
     /// With the lock password off, ask for the keyring after boot. Off:
     /// it opens when an app first needs a password.
     pub const KEYRING_ASK: &str = "gh0st.keyring.ask_at_start";
+    /// A screen on the HDMI port starts the Desktop with the device's
+    /// panel mirrored, at boot or when plugged in. On by default: a
+    /// broken panel still leaves the device usable.
+    pub const DESKTOP_AUTO: &str = "gh0st.desktop.auto";
     /// The terminal home opens. Set by hand; none is the built-in one.
     pub const TERMINAL: &str = "gh0st.terminal";
     /// Where the Store downloads apps from: auto, github or china.
@@ -348,6 +352,10 @@ impl Config {
 
     pub fn keyring_ask(&self) -> bool {
         self.get_bool(key::KEYRING_ASK).unwrap_or(true)
+    }
+
+    pub fn desktop_auto(&self) -> bool {
+        self.get_bool(key::DESKTOP_AUTO).unwrap_or(true)
     }
 
     /// How long Esc is held to close an app: one of `esc::HOLD_CHOICES`.

@@ -284,19 +284,7 @@ fn idle_ms() -> u32 {
     c.dark_ms().unwrap_or(60_000).clamp(10_000, 3_600_000) as u32
 }
 
-/// Whether a display is on an HDMI connector of the HDMI card.
-pub fn hdmi_connected(drm: &Path) -> bool {
-    let Ok(rd) = std::fs::read_dir(drm) else {
-        return false;
-    };
-    rd.flatten().any(|e| {
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        name.starts_with("card0-HDMI")
-            && std::fs::read_to_string(e.path().join("status"))
-                .is_ok_and(|s| s.trim() == "connected")
-    })
-}
+pub use gh0st_core::status::hdmi_connected;
 
 impl Real {
     pub fn new() -> Real {
@@ -1189,6 +1177,14 @@ impl Tv for Real {
         self.show_opening(&app.entry.name);
         self.flush();
         Ok(Shown::Window)
+    }
+
+    fn mirror(&mut self) -> Result<(), String> {
+        // Virtual panels show each app in its own window: no mirror needed.
+        if Path::new(panel::CONTROL).exists() {
+            return Ok(());
+        }
+        self.open_mirror()
     }
 
     fn panel_focused(&self) -> bool {

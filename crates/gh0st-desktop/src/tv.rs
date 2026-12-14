@@ -54,6 +54,9 @@ pub trait Tv {
     /// or, without them, mirrors the device's panel for the page to open
     /// the app there.
     fn launch_device(&mut self, file: &str) -> Result<Shown, String>;
+    /// The device's panel in a window, where there are no virtual panels:
+    /// the shell's start for a screen on HDMI.
+    fn mirror(&mut self) -> Result<(), String>;
     /// A device app's window has the keyboard: keys go to it as they are.
     fn panel_focused(&self) -> bool;
     fn panel_key(&mut self, code: u16, down: bool);

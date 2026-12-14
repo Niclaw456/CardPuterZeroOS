@@ -88,6 +88,17 @@ pub struct App {
     clock: Option<Timer>,
     /// What we told the TV of where the keys go.
     keys_told: Option<bool>,
+    /// Started by the shell for a screen on HDMI: where that start is.
+    auto: Auto,
+}
+
+/// The shell started us for a screen on HDMI: start the session, mirror
+/// the panel once it is up, and step back to home.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Auto {
+    No,
+    Start,
+    Waiting,
 }
 
 impl App {
@@ -115,7 +126,14 @@ impl App {
             takes_mouse: false,
             clock: None,
             keys_told: None,
+            auto: Auto::No,
         }
+    }
+
+    /// As the shell starts us for a screen on HDMI: for tests.
+    pub fn auto_started(mut self) -> App {
+        self.auto = Auto::Start;
+        self
     }
 
     /// Opens on another view: for mockups.
@@ -132,6 +150,26 @@ impl App {
     /// Watches what the TV side needs watched now, adopts sway, and does
     /// what the TV asked.
     fn sync(&mut self, cx: &mut Cx) {
+        // Twice: a start that comes up at once mirrors at once.
+        for _ in 0..2 {
+            match (self.auto, self.tv.phase()) {
+                (Auto::Start, Phase::Off) => {
+                    self.auto = Auto::Waiting;
+                    self.tv.start(Mode::parse(Some(&self.mode)));
+                }
+                (Auto::Start, Phase::Starting) => self.auto = Auto::Waiting,
+                (Auto::Start | Auto::Waiting, Phase::On) => {
+                    self.auto = Auto::No;
+                    if let Err(e) = self.tv.mirror() {
+                        eprintln!("gh0st-desktop: {e}");
+                    }
+                    cx.leave();
+                }
+                (Auto::Waiting, Phase::Starting) => {}
+                (Auto::Start | Auto::Waiting, _) => self.auto = Auto::No,
+                (Auto::No, _) => {}
+            }
+        }
         if self.tv.take_stop() {
             self.stop_desktop(cx);
         }
@@ -602,6 +640,9 @@ impl Page for App {
         }
         if let Some(s) = cx.settings().get_str(SCALE_KEY) {
             self.scale = s.to_string();
+        }
+        if std::fs::remove_file(gh0st_core::status::desktop_auto_marker()).is_ok() {
+            self.auto = Auto::Start;
         }
         self.sync(cx);
     }

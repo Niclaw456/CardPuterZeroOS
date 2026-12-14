@@ -420,6 +420,8 @@ pub struct State {
     pub esc_hold_ms: u64,
     /// `gh0st.keyring.ask_at_start`.
     pub keyring_ask: bool,
+    /// A screen on HDMI starts the Desktop with the panel mirrored.
+    pub desktop_auto: bool,
     /// `gh0st.dark.wifi_off`: Wi-Fi goes off this long into the dark.
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
@@ -1849,6 +1851,12 @@ fn usb(s: &State) -> Vec<Item> {
             ));
         }
     }
+    out.push(Item::new(
+        "monitor",
+        "Start desktop on HDMI",
+        Value::Toggle(s.desktop_auto),
+        Act::Set(Setting::DesktopAuto),
+    ));
     out
 }
 
@@ -2281,7 +2289,7 @@ mod tests {
         let mut s = state();
         s.drive_automount = true;
         let p = build(&PageId::Usb, &s);
-        assert_eq!(p.len(), 1);
+        assert_eq!(p.len(), 2);
         let row = p.item(0).unwrap();
         assert_eq!(row.value, Value::Toggle(true));
         assert_eq!(row.act, Act::Set(Setting::DriveAutomount));
@@ -2293,6 +2301,7 @@ mod tests {
         let p = build(&PageId::Usb, &s);
         assert_eq!(p.item(2).unwrap().act, Act::Set(Setting::GrovePower));
         assert_eq!(p.item(3).unwrap().value, Value::Toggle(false));
+        assert_eq!(p.item(4).unwrap().act, Act::Set(Setting::DesktopAuto));
     }
 
     #[test]

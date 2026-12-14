@@ -295,6 +295,16 @@ fn device_apps_open_on_a_panel_and_get_the_keys_as_they_are() {
 }
 
 #[test]
+fn started_for_a_screen_on_hdmi_it_mirrors_the_panel_and_steps_back() {
+    let f = Fake::new();
+    let log = f.log.clone();
+    let mut d = Driver::new(App::with_apps(Box::new(f), Vec::new()).auto_started());
+    d.wait(50);
+    // Then it leaves: with no shell in a test, that closes it.
+    assert_eq!(take(&log)[..2], ["start Fixed(1280, 720)", "mirror"]);
+}
+
+#[test]
 fn without_virtual_panels_a_device_app_opens_on_the_device() {
     let mut f = Fake::running(&[("foot", "foot")]);
     f.device = vec![("settings.desktop".into(), "Settings".into())];

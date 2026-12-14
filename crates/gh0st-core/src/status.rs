@@ -294,6 +294,30 @@ impl Drop for Watch {
     }
 }
 
+/// Whether a display is on an HDMI connector of the HDMI card, under
+/// `drm` (`/sys/class/drm`).
+pub fn hdmi_connected(drm: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(drm) else {
+        return false;
+    };
+    rd.flatten().any(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("card0-HDMI")
+            && std::fs::read_to_string(e.path().join("status"))
+                .is_ok_and(|s| s.trim() == "connected")
+    })
+}
+
+/// The shell leaves this for the Desktop it starts on HDMI: start the
+/// session, mirror the panel, and step back to home.
+pub fn desktop_auto_marker() -> std::path::PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "/tmp".into())
+        .join("gh0st-desktop-auto")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -483,6 +483,7 @@ impl Settings {
         s.esc_hold_ms = config.esc_hold_ms();
         s.bt_first = gh0st_core::apps::bt_first();
         s.keyring_ask = config.keyring_ask();
+        s.desktop_auto = config.desktop_auto();
         s.dark_wifi = config.dark_wifi_secs();
         s.hotspot.on = gh0st_core::status::hotspot();
         let (y, mon, d, h, min) = rt::local_ymdhm();
@@ -876,6 +877,10 @@ impl Settings {
             Setting::KeyringAsk => {
                 cx.settings()
                     .set_bool(key::KEYRING_ASK, !self.state.keyring_ask);
+            }
+            Setting::DesktopAuto => {
+                cx.settings()
+                    .set_bool(key::DESKTOP_AUTO, !self.state.desktop_auto);
             }
             _ => self.apply_system(s, d, cx),
         }

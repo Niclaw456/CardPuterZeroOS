@@ -22,6 +22,17 @@ closing it ends everything it started.
 - **swaybg** for the wallpaper, which sway starts, and Xwayland only while
   an X11 app is open.
 
+## Starting on its own
+
+With `gh0st.desktop.auto` on (the default; Settings > USB and ports >
+Start desktop on HDMI), a screen on the HDMI port starts the Desktop: at
+boot, or when plugged in later. The shell looks at
+`/sys/class/drm/card0-HDMI-*/status` once at start and on each uevent it
+already reads, so it costs no wakeups. It leaves a marker in
+`$XDG_RUNTIME_DIR` and opens the Desktop once the device is unlocked. The
+Desktop starts the session, mirrors the panel and steps back to home. A
+broken panel still leaves the device usable.
+
 ## The look
 
 The desktop takes the device's palette (`gh0st.palette`) and wallpaper

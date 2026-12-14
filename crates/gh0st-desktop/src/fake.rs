@@ -149,6 +149,11 @@ impl Tv for Fake {
         Ok(crate::tv::Shown::Window)
     }
 
+    fn mirror(&mut self) -> Result<(), String> {
+        self.note("mirror".to_string());
+        Ok(())
+    }
+
     fn panel_focused(&self) -> bool {
         self.panel
     }

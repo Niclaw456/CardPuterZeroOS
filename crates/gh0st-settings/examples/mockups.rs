@@ -280,6 +280,7 @@ fn sample_state() -> State {
         usb_power: Some(true),
         grove_5v: Some(true),
         ext_5v: Some(false),
+        desktop_auto: true,
         drive_automount: true,
         country_zones: Vec::new(),
         now: "2026-11-21 14:32".into(),
