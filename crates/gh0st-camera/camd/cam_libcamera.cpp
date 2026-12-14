@@ -26,6 +26,18 @@
 #include <unistd.h>
 
 #include <libcamera/libcamera.h>
+#include <libcamera/version.h>
+
+// libcamera 0.8 (Raspberry Pi OS trixie, ZeroSpace on M5's system) moved to
+// std::span, PixelArrayArea and AeFlickerModeManual; 0.7 (Gh0st's image)
+// has the old names.
+#if LIBCAMERA_VERSION_MAJOR > 0 || LIBCAMERA_VERSION_MINOR >= 8
+#include <span>
+#define CAMD_LIBCAMERA_08 1
+template <typename T, std::size_t N> using CamSpan = std::span<T, N>;
+#else
+template <typename T, std::size_t N> using CamSpan = libcamera::Span<T, N>;
+#endif
 
 using namespace libcamera;
 
@@ -164,7 +176,11 @@ struct Lc : Backend {
         }
         cam_->requestCompleted.connect(this, &Lc::onDone);
         model_ = cam_->properties().get(properties::Model).value_or("camera");
+#ifdef CAMD_LIBCAMERA_08
+        full_ = cam_->properties().get(properties::PixelArrayArea).value_or(Rectangle()).size();
+#else
         full_ = cam_->properties().get(properties::PixelArraySize).value_or(Size(0, 0));
+#endif
         findModes();
         return Fault::None;
     }
@@ -249,7 +265,7 @@ struct Lc : Backend {
         ControlList cl = controlsFor(c, aspect_);
         if (cam_->controls().count(&controls::FrameDurationLimits))
             cl.set(controls::FrameDurationLimits,
-                   Span<const int64_t, 2>({toCamera(lo), toCamera(hi)}));
+                   CamSpan<const int64_t, 2>({toCamera(lo), toCamera(hi)}));
         return startStream(cl);
     }
 
@@ -301,7 +317,7 @@ struct Lc : Backend {
                    controls::draft::NoiseReductionModeHighQuality);
         if (cam_->controls().count(&controls::FrameDurationLimits))
             cl.set(controls::FrameDurationLimits,
-                   Span<const int64_t, 2>({toCamera(STILL_MIN_US), toCamera(STILL_MAX_US)}));
+                   CamSpan<const int64_t, 2>({toCamera(STILL_MIN_US), toCamera(STILL_MAX_US)}));
         f = startStream(cl);
         if (f != Fault::None) {
             why = "still start";
@@ -644,7 +660,11 @@ struct Lc : Backend {
         if (info.count(&controls::ExposureValue))
             cl.set(controls::ExposureValue, c.ev);
         if (c.flicker && info.count(&controls::AeFlickerMode)) {
+#ifdef CAMD_LIBCAMERA_08
+            cl.set(controls::AeFlickerMode, controls::AeFlickerModeManual);
+#else
             cl.set(controls::AeFlickerMode, controls::FlickerManual);
+#endif
             // Lights flicker at twice the mains frequency.
             cl.set(controls::AeFlickerPeriod, int32_t(toCamera(c.flicker == 50 ? 10000 : 8333)));
         }
