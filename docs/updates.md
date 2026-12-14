@@ -70,13 +70,19 @@ Only systemd runs them, as root.
    Debian's are the `URIs` of `debian.sources`, `gh0st.sources` and
    `gh0st-edge.sources`.
 6. `apt-get -s upgrade --with-new-pkgs` lists what would change. One
-   `apt-cache show` adds sizes and summaries.
+   `apt-cache show` adds sizes and summaries. An app in the launcher's
+   folder that a package of another archive would replace keeps its
+   version: Debian's `2048` never goes over M5's game. Store apps come
+   from no archive, so apt takes any same-named package as newer. The
+   engine pins each such app where it is, in `apps.pref`, and simulates
+   again. The install reads the same pins. Our own packages update as
+   usual.
 7. `apt-get -s autoremove` lists the unused packages (below).
 8. Each package lands in a group: Gh0st OS (origin Gh0st), Security
    (Debian-Security) or System. It also gets a restart: the device for the
    kernel set, `libc6`, `systemd`, `libsystemd0`, `udev` and `dbus`, Gh0st
    for `gh0st`. Other packages, `gh0st-term` included, need none.
-9. Writes the state and posts, replaces or removes the notice.
+9. Writes the state and posts, replaces or removes the notices.
 10. The daily run then refreshes the Store's app list under the same lock,
    and the Store posts its own notice, "3 app updates" (`docs/store.md`).
 
@@ -160,6 +166,7 @@ They are read by the engine, the app, Settings and the shell
 | `/run/gh0st-update/progress` | phase, percent, bytes, package, n of m. Rewritten at most 4 times a second, in tmpfs |
 | `/run/gh0st-update/lock` | the engine's flock. 0600, so no app can hold it |
 | `/run/gh0st-update/busy` | flocked by the engine too, for apps to see it running |
+| `/run/gh0st-update/apps.pref` | the apps the engine keeps from a same-named package, as apt preferences for its own runs |
 
 A tmpfiles.d entry makes the three directories at boot, so the inotify
 watches always have a target.
@@ -276,6 +283,18 @@ The shell watches both folders with inotify. A new notice:
 The panel opens from 5 in the switcher and from the home menu. Enter opens
 the notice's app. 8 Clear clears one. Holding 4 clears all, as in the
 switcher.
+
+The engine keeps two notices, each only while it is true. Every check,
+install and removal of unused packages posts or removes them:
+
+- "12 updates ready", `until=poster`: gone once nothing is listed.
+- "Restart to finish updating", with the install's time and `until=shell`,
+  or `until=boot` when the device must restart. The shell drops it as soon
+  as Gh0st or the device starts after the install, before the engine runs
+  again.
+
+Enter on either opens Updates and leaves the notice. 8 hides it until it
+changes: a new count, or a new install.
 
 ## Our apt repo
 

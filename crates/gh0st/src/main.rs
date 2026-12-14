@@ -11,6 +11,7 @@ mod boot;
 mod deb;
 mod drive;
 mod helper;
+mod kali;
 mod open;
 mod osupdate;
 mod remote;
@@ -54,6 +55,7 @@ fn main() {
         "boot" => std::process::exit(boot::main(&text(args))),
         "store" => std::process::exit(store::main(&text(args))),
         "deb" => std::process::exit(deb::main(&text(args))),
+        "kali" => std::process::exit(kali::main(&text(args))),
         // Paths: any bytes.
         "open" | "xdg-open" => std::process::exit(open::main(&args.collect::<Vec<_>>())),
         "screenshot" => std::process::exit(open::screenshot(&args.collect::<Vec<_>>())),
@@ -61,7 +63,7 @@ fn main() {
         "wallpaper" => std::process::exit(open::wallpaper(&args.collect::<Vec<_>>())),
         _ => {
             eprintln!(
-                "usage: gh0st <shell|helper|update|store|deb|keyring|session|open|screenshot|pick-color|wallpaper|audio|boot|version>"
+                "usage: gh0st <shell|helper|update|store|deb|kali|keyring|session|open|screenshot|pick-color|wallpaper|audio|boot|version>"
             );
             std::process::exit(2);
         }

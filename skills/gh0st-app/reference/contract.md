@@ -24,7 +24,7 @@ Put it in `/usr/share/APPLaunch/applications/<name>.desktop`. Only the
 | `MimeType` | File types the app opens, `;` between them. `Exec` then takes `%f`, `%F`, `%u` or `%U` |
 | `NoDisplay` | `true` keeps it off the home screen; it can still open files |
 | `Hidden` | `true` drops the entry |
-| `X-Gh0st-Permissions` | What the app needs: `network`, `camera`, `mic`, `keyboard`, `;` between them. A request, not a grant |
+| `X-Gh0st-Permissions` | What the app needs: `network`, `camera`, `mic`, `keyboard`, `nettools`, `;` between them. A request, not a grant |
 | `X-Gh0st-Background` | `true`: may keep running behind other apps by default. Only for an app on the shell link (`link.md`) |
 | `X-Gh0st-Screen` | `any`: the app lays out on any screen size. On a TV it then gets a screen the size of its window |
 | `X-Gh0st-SDK` | The SDK major the app is built on, digits only: `1` for SDK v1. A Gh0st OS that knows the key but not that major says it needs a newer one and doesn't open the app; one from before the key ignores it. Leave it out for an app on this contract alone |
@@ -60,7 +60,7 @@ exec python3 /usr/share/APPLaunch/apps/myapp/main.py "$@"
 
 The working directory is `/usr/share/APPLaunch`. Stdin is `/dev/null`.
 Stdout and stderr go to the journal. On Gh0st OS the journal keeps
-nothing until you turn on Settings > Privacy > Logs; then read it with
+nothing until you turn on Settings > Privacy > Keep logs; then read it with
 `journalctl --user -u gh0st -f`. On stock use
 `journalctl --user -u APPLaunch -f`.
 
@@ -88,6 +88,8 @@ No variable gives the screen size. Ask the driver.
 - Read `struct input_event` from the keyboard node: 24 bytes on arm64,
   `llHHi` in Python's `struct`. Type 1 is a key. Value 1 is down, 0 up,
   2 a repeat. Ignore other types, `EV_MSC` included.
+- Other keys send the standard Linux codes (`linux/input-event-codes.h`):
+  Space is 57, A is 30, Enter 28, Esc 1.
 - Fn and Sym are applied by the driver. Fn+F, Fn+X, Fn+Z and Fn+C arrive as
   Up, Down, Left and Right. Fn+K arrives as Home (102). Fn itself is 389
   (`KEY_DVD`), Sym is 383 (`KEY_CD`). Sym keys send codes listed in
@@ -105,13 +107,39 @@ No variable gives the screen size. Ask the driver.
 - A mouse, touchscreen or gamepad needs `X-Gh0st-Permissions=keyboard`.
   Gh0st asks the user before the first open. With it the app sees the real
   `/dev/input` and the real keyboard. It still must not grab it.
-- Keys the OS keeps: Esc held 3 s (close), Tab held alone 3 s (lock), Fn+K
-  (home) and the key that wakes a dark screen. It also acts on the volume,
-  mute, brightness and screenshot keys.
+- Keys the OS keeps: Esc held 3 s (close), Tab held alone 3 s (lock),
+  Fn+Tab (switch apps) and the key that wakes a dark screen. It also acts
+  on the volume, mute, brightness and screenshot keys. In the sandbox your
+  keyboard gets the Fn of Fn+Tab but never the Tab. With the real keyboard
+  you see both, then the app is paused.
+
+## Showing the keys
+
+An SDK app gets the bars and key chips from the SDK. An app that draws
+itself shows its keys the same way, so it feels like the rest:
+
+- Keys 4 to 8 sit under the screen. Label the ones that do something on
+  this page along the bottom, centred over the key (x above). Leave a
+  key blank when it does nothing here.
+- A short Esc goes back a page, and quits on the first page.
+- One key, or Fn+H, opens a help page that lists every key and what it
+  does.
+
+## Sound
+
+- Play through the sound server: the PulseAudio API (`libpulse0`;
+  `paplay` from `pulseaudio-utils`; SDL, GStreamer or FFmpeg with pulse
+  output). Gh0st OS runs PipeWire, which speaks it. Depend on the client
+  package, never on a server.
+- Never open ALSA's `hw:` or `plughw:` device. It holds the sound card
+  from every other app, and Gh0st can't park a paused app that holds it.
+- If no sound server answers, carry on without sound and say so.
+- Stop and close your streams when you go behind (`pause` on the link)
+  and when you exit.
 
 ## Pausing
 
-- Fn+K, a dark screen or the lock pauses the app in front. Gh0st sends
+- Fn+Tab, a dark screen or the lock pauses the app in front. Gh0st sends
   SIGSTOP to your process group and freezes its cgroup. Before SIGCONT it
   puts your last frame back on the screen.
 - While you are stopped, sound you were playing is moved to a silent sink.
@@ -127,8 +155,8 @@ No variable gives the screen size. Ask the driver.
   then SIGKILL 3 s later.
 - Your app counts as closed only when every process in the group is gone.
 - Exit on your own when the user picks Quit. The OS shows home again.
-- An app that exits with an error within 5 s of opening gets a notice
-  pointing the user at Settings > Apps.
+- A sandboxed app that exits with an error within 5 s of opening gets a
+  notice pointing the user at Settings > Apps.
 
 ## The sandbox
 

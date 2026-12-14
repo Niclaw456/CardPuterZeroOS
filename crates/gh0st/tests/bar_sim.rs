@@ -217,6 +217,7 @@ fn bar_slot(n: usize, dock: usize) -> (i32, i32) {
         battery: None,
         net: Net::None,
         bluetooth: false,
+        tools: false,
         notices: 0,
     };
     let (r, _) = widgets::status_spots(&t, &s)
@@ -266,6 +267,53 @@ fn a_click_on_a_side_card_of_the_row_opens_it_though_the_row_centres_it() {
         !log.contains("a0 argv") && !log.contains("a2 argv"),
         "{log}"
     );
+}
+
+#[test]
+fn choosing_home_sort_saves_the_preference() {
+    let s = Sim::new("homesort");
+    s.app("a", "Alpha", "", "", &["exit".into()]);
+    s.run("wait 600\n8\nwait 100\ndown down\nup down\ndown down\nup down\ndown down\nup down\nenter\nwait 200\n");
+    let config =
+        std::fs::read_to_string(s.dir.join("home/.config/cardputerzero/config.json")).unwrap();
+    assert!(config.contains("\"home_sort\": \"name\""), "{config}");
+}
+
+#[test]
+fn recently_installed_puts_newly_seen_apps_first() {
+    let s = Sim::with("recentinstall", "\"home_sort\": \"installed\", ");
+    for i in 0..3 {
+        s.app(&format!("a{i}"), &format!("A{i}"), "", "", &["exit".into()]);
+    }
+    let state = s.dir.join("home/.local/state/gh0st");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("home-seen"),
+        "0\ta0.desktop\n0\ta2.desktop\n1\ta1.desktop\n",
+    )
+    .unwrap();
+    let (log, _) = s.run("wait 600\nenter\nwait 800\n");
+    assert!(log.contains("a1 argv"), "{log}");
+}
+
+#[test]
+fn an_app_hidden_at_the_first_scan_is_not_new_once_shown() {
+    let s = Sim::new("seenhidden");
+    for i in 0..3 {
+        s.app(&format!("a{i}"), &format!("A{i}"), "", "", &["exit".into()]);
+    }
+    let config = s.dir.join("home/.config/cardputerzero/config.json");
+    let shown = |on: u8| {
+        let key = gh0st_core::apps::stock_key("a2.desktop");
+        let gh0st = "\"gh0st\": {\"home_sort\": \"installed\", \"lock\": {\"password\": false}}";
+        std::fs::write(&config, format!("{{\"{key}\": {on}, {gh0st}}}")).unwrap();
+    };
+    shown(0);
+    s.run("wait 600\n");
+    shown(1);
+    // All three came in the first scan, so home keeps its own order.
+    let (log, _) = s.run("wait 600\nenter\nwait 800\n");
+    assert!(log.contains("a0 argv"), "{log}");
 }
 
 #[test]
@@ -455,7 +503,7 @@ fn a_chip_is_its_key_and_a_card_click_brings_its_app_back() {
     let (x, y) = card(1);
     // Home pauses the app; 4 on home opens the switcher; card 1 is it.
     let keys = format!(
-        "wait 600\nenter\nwait 800\nhome\nwait 800\nclick {cx} {cy}\nwait 300\n\
+        "wait 600\nenter\nwait 800\nfn+tab\nwait 800\nclick {cx} {cy}\nwait 300\n\
          click {x} {y}\nwait 800\n"
     );
     let (log, shell) = s.run(&keys);
@@ -465,16 +513,9 @@ fn a_chip_is_its_key_and_a_card_click_brings_its_app_back() {
     assert!(pause.is_some() && resume > pause, "{said:?}\n{shell}");
 }
 
-#[test]
-fn the_bell_opens_the_notifications() {
+/// The middle of the top bar's bell on home, with notices waiting.
+fn bell(t: &gh0st_ui::theme::Theme) -> (i32, i32) {
     use gh0st_ui::widgets::{self, BarSpot, Net, Status};
-    let s = Sim::new("bell");
-    s.app("a", "A", "", "", &["exit".into()]);
-    s.app("b", "B", "", "", &["exit".into()]);
-    let dir = s.dir.join("home/.local/state/gh0st/notify");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("b.hello"), "title=Hi\ntime=1\n").unwrap();
-    let t = theme();
     let status = Status {
         dock: &[],
         front: Some(0),
@@ -488,13 +529,27 @@ fn the_bell_opens_the_notifications() {
         battery: None,
         net: Net::None,
         bluetooth: false,
+        tools: false,
         notices: 1,
     };
-    let (r, _) = widgets::status_spots(&t, &status)
+    let (r, _) = widgets::status_spots(t, &status)
         .into_iter()
         .find(|s| s.1 == BarSpot::Notices)
         .unwrap();
-    let (x, y) = (r.x + r.w / 2, r.h / 2);
+    (r.x + r.w / 2, r.h / 2)
+}
+
+#[test]
+fn the_bell_opens_the_notifications() {
+    use gh0st_ui::widgets;
+    let s = Sim::new("bell");
+    s.app("a", "A", "", "", &["exit".into()]);
+    s.app("b", "B", "", "", &["exit".into()]);
+    let dir = s.dir.join("home/.local/state/gh0st/notify");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("b.hello"), "title=Hi\ntime=1\n").unwrap();
+    let t = theme();
+    let (x, y) = bell(&t);
     // Enter on the notice opens B; on home it would open A.
     let (log, shell) = s.run(&format!(
         "wait 600\nclick {x} {y}\nwait 300\nenter\nwait 800\n"
@@ -522,6 +577,39 @@ fn the_bell_opens_the_notifications() {
         assert!(log.contains("a argv"), "back at {bx}: {log}\n{shell}");
         assert!(!log.contains("b argv"), "{log}");
     }
+}
+
+#[test]
+fn a_notice_ends_with_the_restart_it_waits_for_and_news_still_true_survives_enter() {
+    let s = Sim::new("until");
+    s.app("a", "A", "", "", &["exit".into()]);
+    s.app("b", "B", "", "", &["exit".into()]);
+    s.app("c", "C", "", "", &["exit".into()]);
+    let dir = s.dir.join("home/.local/state/gh0st/notify");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Newest, but from before this shell started: over.
+    let restart = format!("title=Restart\ntime={}\nuntil=shell\n", now - 10);
+    std::fs::write(dir.join("c.restart"), &restart).unwrap();
+    let ready = format!("title=3 ready\ntime={}\nuntil=poster\n", now - 100);
+    std::fs::write(dir.join("b.ready"), &ready).unwrap();
+    let (x, y) = bell(&theme());
+    let (log, shell) = s.run(&format!(
+        "wait 600\nclick {x} {y}\nwait 300\nenter\nwait 800\n"
+    ));
+    assert!(
+        log.contains("b argv"),
+        "the restart is not listed: {log}\n{shell}"
+    );
+    assert!(!log.contains("c argv"), "{log}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("b.ready")).unwrap(),
+        ready,
+        "Enter leaves news still true"
+    );
 }
 
 /// Home with `n` apps, a00 up, each exiting at once.
@@ -1034,6 +1122,38 @@ fn the_shell_types_into_an_app_that_takes_keys_and_into_no_other() {
     let (log, _) = s.run_v("wait 600\nenter\nwait 800\ntype a\nwait 600\n", "5");
     assert!(log.contains("rec got hello"), "{log}");
     assert!(!log.contains("got key"), "{log}");
+}
+
+/// Fn+K is Home, the app's: it arrives and the app stays in front. Fn+Tab
+/// is the shell's: it pauses the app, and its Tab never arrives.
+#[test]
+fn fn_k_is_the_app_s_home_and_fn_tab_switches() {
+    let rec = || vec!["send hello\t5\tkeys".to_string(), "wait 20000".to_string()];
+    let s = Sim::new("home-key");
+    s.app("rec", "Voice", "", "", &rec());
+    // Bare, as a script names it, then as the device sends it: Fn down.
+    let keys = "wait 600\nenter\nwait 800\nhome\nwait 300\ndown fn\nhome\nup fn\nwait 800\n";
+    let (log, shell) = s.run_v(keys, "5");
+    assert_eq!(log.matches("rec got key 102 1").count(), 2, "{log}");
+    assert_eq!(log.matches("rec got key 102 0").count(), 2, "{log}");
+    assert!(!shell.contains("gh0st shell: paused"), "{shell}");
+    // Fn+Tab, and Fn let go before the Tab: both the shell's alone.
+    for (name, tab) in [
+        ("switch-key", "fn+tab"),
+        ("switch-fn-first", "down fn\ndown tab\nup fn\nup tab"),
+    ] {
+        let s = Sim::new(name);
+        s.app("rec", "Voice", "", "", &rec());
+        let (log, shell) = s.run_v(
+            &format!("wait 600\nenter\nwait 800\n{tab}\nwait 800\n"),
+            "5",
+        );
+        assert!(
+            shell.contains("gh0st shell: paused Voice"),
+            "{name}: {shell}"
+        );
+        assert!(!log.contains("rec got key 15 "), "{name}: {log}");
+    }
 }
 
 #[test]

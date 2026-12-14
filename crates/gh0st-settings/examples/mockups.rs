@@ -4,7 +4,7 @@
 //!     cargo run -p gh0st-settings --example mockups
 
 use gh0st_app::testing;
-use gh0st_core::apps::Layout;
+use gh0st_core::apps::{Layout, Sort};
 use gh0st_core::hotspot::Security;
 use gh0st_core::sysconf::{self, GpuMem};
 use gh0st_settings::model::pages::{
@@ -93,11 +93,13 @@ fn sample_state() -> State {
         } else {
             String::new()
         },
-        // Music keeps its sandbox, without the microphone.
+        // Music keeps its sandbox, without the microphone. RaspyJack may
+        // run network tools.
         isolation: gh0st_core::apps::Isolation {
             sandbox: true,
             grants: gh0st_core::sandbox::Grants {
                 mic: false,
+                nettools: file == "raspyjack.desktop",
                 ..Default::default()
             },
         },
@@ -109,6 +111,7 @@ fn sample_state() -> State {
             file,
             "files.desktop" | "camera.desktop" | "terminal.desktop"
         ),
+        nettools: file == "raspyjack.desktop",
     };
     State {
         brightness: Some(80),
@@ -129,6 +132,7 @@ fn sample_state() -> State {
         ],
         output: "bluez_output.41_42_A1_00_12_9F.1".into(),
         layout: Layout::Grid,
+        sort: Sort::Default,
         palette: "Mint",
         pixel_font: false,
         palettes: theme::PALETTES
@@ -146,6 +150,7 @@ fn sample_state() -> State {
         sounds: true,
         clock_24h: true,
         clipboard_keep: false,
+        lock_media: true,
         recent_remember: true,
         recent_count: 12,
         apps: vec![
@@ -230,6 +235,7 @@ fn sample_state() -> State {
                 path: "/org/bluez/hci0/dev_41_42_A1_00_12_9F".into(),
                 mac: "41:42:A1:00:12:9F".into(),
                 name: "Buds Pro".into(),
+                icon: "audio-headset".into(),
                 paired: true,
                 connected: true,
             },
@@ -237,6 +243,7 @@ fn sample_state() -> State {
                 path: "/org/bluez/hci0/dev_F4_7B_09_22_10_01".into(),
                 mac: "F4:7B:09:22:10:01".into(),
                 name: "MX Keys".into(),
+                icon: "input-keyboard".into(),
                 paired: true,
                 connected: false,
             },
@@ -244,6 +251,7 @@ fn sample_state() -> State {
                 path: "/org/bluez/hci0/dev_5C_EA_1D_8A_3B_70".into(),
                 mac: "5C:EA:1D:8A:3B:70".into(),
                 name: String::new(),
+                icon: "input-gaming".into(),
                 paired: false,
                 connected: false,
             },
@@ -374,6 +382,7 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
             Net::Wifi(3)
         },
         bluetooth: st.bt_on,
+        tools: false,
         notices: 0,
     };
     widgets::status_bar(&mut c, t, &status);
@@ -402,7 +411,9 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
             }
         }
         // The Country page is a search: its query takes the action bar.
-        None if id == PageId::Country => widgets::search_bar(&mut c, t, &st.country_query),
+        None if id == PageId::Country => {
+            widgets::search_bar(&mut c, t, &st.country_query, st.country_query.len())
+        }
         None => {
             let found = model::chips(&id, &page, place.selected(), false, false);
             let mut chips = [none; 5];
@@ -505,6 +516,11 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                 ("app-input", s(PageId::App("music.desktop".into()), 8)),
                 // A root app: why it runs outside, and the grant's switch.
                 ("app-root", s(PageId::App("raspyjack.desktop".into()), 7)),
+                // Network tools: its switch, for an app that asks.
+                (
+                    "app-nettools",
+                    s(PageId::App("raspyjack.desktop".into()), 10),
+                ),
                 ("wifi", s(PageId::Wifi, 2)),
                 (
                     "wifi-password",

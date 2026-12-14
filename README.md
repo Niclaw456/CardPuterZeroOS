@@ -23,8 +23,9 @@ Grid Home launcher.
 ## ✨ What you get
 
 🏠 **Home, switcher and lock screen** from Gh0st OS: a grid, list or row,
-search with S, pinned apps, folders, moving apps by hand (M), names that
-scroll when cut off, and Fn+K or Alt+Tab to jump between apps.
+search with S, pinned apps, folders, sorting by name or install date,
+moving apps by hand (M), names that scroll when cut off, and Fn+Tab or
+Alt+Tab to jump between apps.
 
 🎨 **The ZeroSpace look.** A rocket logo, the Space wallpaper, palettes
 including NOVA, and a choice of Inter or a pixel font everywhere.
@@ -114,7 +115,8 @@ tar xzf zerospace-stock-test.tar.gz && cd zerospace-stock-test && ./install.sh
 |---|---|
 | Enter | Open the app |
 | S | Search |
-| Fn+K, Alt+Tab | Switch apps |
+| Fn+Tab, Alt+Tab | Switch apps |
+| Fn+K | Home |
 | Esc held | Close the app (0.5 s to 3 s, Settings) |
 | Tab, then Enter | Unlock |
 | Fn+Y (Terminal) | Copy bank |

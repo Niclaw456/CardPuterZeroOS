@@ -47,19 +47,28 @@ From M5's documentation and device tree (Sources, below), not measured.
   V, Space, Enter, Tab, Esc and the modifiers: Fn+Q/W/E media keys,
   Fn+U/I brightness, Fn+J SysRq, Fn+L/M PgUp/PgDn, Fn+N End, Fn+B Insert,
   Fn+1..0 F1 to F10, Fn+O/P F11/F12, Fn+Bksp Delete.
-- Fn+Esc keeps the Esc code: the reader sees Fn (389) down, Esc down, Esc
-  up, Fn up. A tapped Fn gives the same sequence as a held one: the driver
-  holds a one-shot Fn down until the next key comes up. Plain Esc comes alone.
-  Measured with a raw evdev read.
+- Fn+Esc keeps the Esc code: with Fn held, the reader sees Fn (389) down,
+  Esc down, Esc up, Fn up. Plain Esc comes alone. Measured with a raw evdev
+  read.
+- Shift, Fn and Sym latch in the driver (`tca8418_fsm.c`). Tapped, the next
+  key press takes the layer, and the modifier comes up right after that
+  press: Fn down, Esc down, Fn up, Esc up. A second key in a fast rollover
+  comes plain. A key pressed while one is held makes it a plain hold, so a
+  fast chord leaves nothing latched. Tapped twice within 300 ms, it stays
+  down until tapped again; no Caps Lock code comes.
+- `os/kernel/m5-patches/tca8418-oneshot-release.patch` makes them so. Stock
+  kept a tap down until every other key was up. A chord let go within
+  300 ms latched the modifier for the next key, so a fast Fn+Tab turned
+  the next Fn+Tab into a plain Tab.
 - Ctrl is one-shot in the driver too: tapped, it stays down until the next
-  key comes up, so Ctrl then C reads as Ctrl+C. Shift tapped twice stays
-  down until tapped again; no Caps Lock code comes. Alt is a plain key.
+  key comes up, so Ctrl then C reads as Ctrl+C. Alt is a plain key.
 - Fn then Alt reads as Alt with Fn held, and the next key comes plain: the
   Keyboard app's latch. Fn+Tab and Fn+Enter read as Tab and Enter with Fn
   held, and so do Fn+G and Fn+Y. Fn+J is SysRq. Sym then A reads as code 79
   (`;`).
 - Fn+Q, W and E send 164 (play or pause), 165 (previous) and 163 (next).
-  Nothing on the device acts on them.
+  The shell sends them to the player that shows, through `gh0st session`,
+  and reads a headset's consumer keys from its own evdev node too.
 - The only side button is power/boot. It sends no key event.
 - The side switch to Slave drops the hub (Ethernet, USB-A, the other USB-C)
   and every USB drive on it; back on Host the hub and the Ethernet chip come back in about 2 s. The
@@ -380,7 +389,7 @@ difference.
 
 ## Sound of a paused app
 
-Stock Music playing, then stopped with Fn+K, on Gh0st OS with the charger
+Stock Music playing, then paused from the switcher, on Gh0st OS with the charger
 in, so no current figures. Wakeups a second over 20 s of PipeWire's threads
 (its and pipewire-pulse's data loops, pipewire-pulse's main loop) and
 schedutil's `sugov` thread, which follow the screen less than the system
@@ -669,16 +678,55 @@ Read on the stock Raspberry Pi OS card (pi-gen 2026-09-29), kernel
 - `iw phy` on the built-in chip lists IBSS, managed, AP and the P2P modes: no
   monitor (firmware 7.95.75).
 
+## Wi-Fi country
+
+Read on one card flashed with the test build of `a5eb8b3`, booted with
+M5's overlay as shipped and with the patched one in turn: kernel
+6.18.60+rpt-rpi-v8, brcmfmac firmware BCM43439/5 7.95.75, the country BE
+from setup, and a saved network whose access points are on channel 13. The
+driver's and the kernel's rules are from the Raspberry Pi kernel
+(`rpi-6.18.y`, at 6.18.60), the region table from the pinned firmware
+package (Sources, below).
+
+- `brcmfmac` sends the country to the firmware only when the Wi-Fi node has
+  a country map (`brcm,ccode-map` or `brcm,ccode-map-trivial`). It makes an
+  exception for the chips it lists itself: 43430, 4345, 4356 and 43602. The
+  CYW43439 is not listed, and the CM0's device tree has no map. So the
+  country in `cmdline.txt` reaches the kernel, `iw reg get` says BE, and
+  the firmware keeps its own.
+- `ccode=` in the NVRAM file does not reach the firmware either: the
+  Raspberry Pi kernel comments it out.
+- The driver fills `iw phy`'s channel list from the firmware: at start, and
+  again once the firmware took a country.
+- With the overlay as shipped `iw phy` has channels 12 and 13 disabled.
+  Three scans find networks on channels 1 to 11 and none above, and the
+  device does not join its saved network. Another machine lists six
+  networks on channel 13 at the same time. M5's issue 18 has the same on
+  the stock image with the country GB.
+- With `brcm,ccode-map-trivial` on the node `iw phy` has channels 12 and 13
+  enabled. A scan lists five networks on channel 13, and the device joins
+  one. The kernel log has no `Firmware rejected country setting`.
+- The trivial map sends the ISO code at revision 0. The chip's region table
+  (`cyfmac43439-sdio.clm_blob`, dated 2023-11-22) names 240 regions, every
+  one at revision 0.
+- Once joined, the kernel takes the country the access point announces, and
+  the driver sends that one too. The access point's beacon said DE, and
+  `iw reg get` then said DE with BE in `cmdline.txt`. On disconnect the
+  kernel goes back to the country in `cmdline.txt`.
+- Our patch to M5's v5 overlay adds the property (`os/kernel/m5-patches`).
+  With the world country the driver still sends nothing. A new country
+  applies from the next boot.
+
 ## Camera (`gh0st-camd --probe`)
 
-- IMX219 at `/base/soc/i2c0mux/i2c@1/imx219@10`, libcamera v0.7.2+rpt20260817.
-  Pixel array 3280x2464. Modes: 640x480, 1640x1232, 1920x1080, 3280x2464.
+- IMX219 at `/base/soc/i2c0mux/i2c@1/imx219@10`, libcamera v0.8.0+rpt20261104.
+  Pixel array 3296x2480, of which 3280x2464 at (8, 8) reads out. Modes: 640x480, 1640x1232, 1920x1080, 3280x2464.
 - `Rotation` is 180: the sensor sits upside down, and libcamera flips it.
 - The ISP gives the preview at its own size: 226x170 (stride 480) for
   photos, 302x170 for video. In photo mode it is RGB565, and nothing is
   scaled or converted on the CPU. In video mode it is YUV420 (below).
-- `ScalerCrop` max is 3280x2464 at (0, 0) in the binned mode and
-  1920x1080 at (680, 692) in the 1080p crop.
+- `ScalerCrop` max is 3280x2464 at (8, 8) in the binned mode and
+  1920x1080 at (688, 700) in the 1080p crop.
 - CMA: with libcamera's defaults (four raw buffers) an 8 MP still fails to
   allocate. Two raw buffers drop 1 to 5 frames in 5 s at 1080p30; three
   (`camd/vc4.yaml`) don't. Photos take two (`camd/vc4-photo.yaml`): the
@@ -844,6 +892,11 @@ SSH.
 - CNX Software: https://www.cnx-software.com/2026/05/25/cardputerzero-a-raspberry-pi-cm0-pocket-computer-for-makers/
 - M5's image build: https://github.com/CardputerZero/pi-gen (branch `cardputerzero_v1.1`)
 - Drivers and overlays: https://github.com/m5stack/m5stack-linux-dtoverlays (`modules/CardputerZero`, `st7789v-1.0`)
+- The Wi-Fi country: https://github.com/m5stack/m5stack-linux-dtoverlays/issues/18 ,
+  and `cfg80211.c`, `of.c` and `firmware.c` in
+  https://github.com/raspberrypi/linux/tree/rpi-6.18.y/drivers/net/wireless/broadcom/brcm80211/brcmfmac .
+  The country an access point announces: `reg.c` and `sme.c` in
+  https://github.com/raspberrypi/linux/tree/rpi-6.18.y/net/wireless
 - The stock launcher, source and release debs: https://github.com/CardputerZero/launcher
 - A Kali image built the same way (mmdebstrap, the Raspberry Pi kernel, M5's drivers): https://github.com/on-my-machine-works/kali-on-cardputerzero
 - Power: https://github.com/InstantComet/cz-battery-saver ,

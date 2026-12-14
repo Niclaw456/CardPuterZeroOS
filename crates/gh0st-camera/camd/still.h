@@ -21,7 +21,8 @@ bool loadJpeg(const std::string &path, Yuv420 &img, std::string &why);
 // A box-filtered copy of `img` at w x h.
 Yuv420 shrink(const Yuv420 &img, int w, int h);
 
-// A view's pixels as a full-range YUV420 picture: a video's poster.
+// A view's area as a full-range YUV420 picture: a video's poster, or a
+// webcam's photo. Empty when a JPEG frame won't decode.
 Yuv420 viewToYuv(const View &v);
 
 // EXIF in an APP1 payload ("Exif\0\0" and a TIFF), with `thumb` as its

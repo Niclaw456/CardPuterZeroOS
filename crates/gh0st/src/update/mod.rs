@@ -10,7 +10,7 @@ mod migrate;
 mod unused;
 
 use gh0st_core::battery;
-use gh0st_core::notify::{self, Notice};
+use gh0st_core::notify::{self, Notice, Until};
 use gh0st_core::update::{
     self, Group, MIN_BATTERY, Outcome, Package, Phase, Progress, Restart, State, UNUSED_ITEM,
     Unused,
@@ -25,9 +25,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The Updates app's desktop stem: what the notice opens.
 const APP: &str = "update";
-/// The notice's poster and tag.
+/// The notices' poster, and their tags: updates ready, a restart owed.
 const POSTER: &str = "gh0st-update";
 const TAG: &str = "updates";
+const RESTART_TAG: &str = "restart";
 /// Lists older than this are fetched again before an install: Debian
 /// removes superseded debs.
 const LISTS_FRESH_SECS: u64 = 3600;
@@ -177,6 +178,8 @@ pub(crate) struct Reporter {
     /// The Store's engine names the app it installs, not each package
     /// dpkg handles on the way.
     pub keep_item: bool,
+    /// "Installed" lines seen in this install phase.
+    installed: u32,
 }
 
 impl Reporter {
@@ -193,6 +196,7 @@ impl Reporter {
             at: 0,
             path,
             keep_item: false,
+            installed: 0,
         }
     }
 
@@ -235,6 +239,8 @@ fn check(auto: bool) -> i32 {
         st.why = why;
         set_pending(matches!(outcome, Outcome::Offline | Outcome::Metered));
         save(&st);
+        // A restart may have finished even with no network.
+        post_notices(&notify::system_dir(), &st);
         return 0;
     }
     match refresh(&mut st, &mut rep) {
@@ -250,7 +256,7 @@ fn check(auto: bool) -> i32 {
     st.checked = now();
     set_pending(st.outcome == Outcome::Offline);
     save(&st);
-    post_notice(&st);
+    post_notices(&notify::system_dir(), &st);
     // The daily check refreshes the Store's list too, under this lock.
     if auto && st.outcome != Outcome::Offline {
         crate::store::daily();
@@ -320,8 +326,7 @@ fn trusted_uris() -> Vec<String> {
 
 /// Fills `st` from a simulated upgrade, without touching the lists.
 fn list_upgrades(st: &mut State) -> Result<(), (Outcome, String)> {
-    let sim = run(&["apt-get", "-s", "-q", "upgrade", "--with-new-pkgs"])
-        .map_err(|e| (Outcome::Error, e))?;
+    let sim = simulate_upgrade()?;
     let (mut insts, held) = apt::simulate(&sim);
     // What pending migrations would add, listed like any update so the user
     // installs it.
@@ -375,6 +380,62 @@ fn list_upgrades(st: &mut State) -> Result<(), (Outcome, String)> {
     st.grow = grow.max(0) as u64 * 1024;
     list_unused(st);
     Ok(())
+}
+
+/// `apt-get -s upgrade`, after it writes the pins that keep each launcher
+/// app from another archive's package of its name (`apt::kept_apps`). The
+/// real upgrade reads the same pins (`pins_option`).
+fn simulate_upgrade() -> Result<String, (Outcome, String)> {
+    let pins = pins_path();
+    let _ = std::fs::remove_file(&pins);
+    let opt = pins_option();
+    let argv = [
+        "apt-get",
+        "-s",
+        "-q",
+        "-o",
+        &opt,
+        "upgrade",
+        "--with-new-pkgs",
+    ];
+    let sim = run(&argv).map_err(|e| (Outcome::Error, e))?;
+    let insts = apt::simulate(&sim).0;
+    let kept = apt::kept_apps(&insts, launcher_app);
+    if kept.is_empty() {
+        return Ok(sim);
+    }
+    let names: Vec<&str> = kept.iter().map(|i| i.name.as_str()).collect();
+    eprintln!("gh0st update: keeping {}", names.join(" "));
+    std::fs::write(&pins, apt::pins(&kept))
+        .map_err(|e| (Outcome::Error, format!("{}: {e}", pins.display())))?;
+    run(&argv).map_err(|e| (Outcome::Error, e))
+}
+
+/// The engine's own apt preferences, in the run folder: apt reads a file
+/// that isn't there as none.
+fn pins_path() -> std::path::PathBuf {
+    gh0st_core::update::run_dir().join("apps.pref")
+}
+
+fn pins_option() -> String {
+    format!("Dir::Etc::Preferences={}", pins_path().display())
+}
+
+/// Whether `name` puts an app in the launcher's folder, as every Store app
+/// does. `$GH0ST_DPKG_INFO` stands in for dpkg's folder in tests.
+fn launcher_app(name: &str) -> bool {
+    let dir = std::env::var_os("GH0ST_DPKG_INFO").map_or_else(
+        || std::path::PathBuf::from("/var/lib/dpkg/info"),
+        std::path::PathBuf::from,
+    );
+    [format!("{name}.list"), format!("{name}:arm64.list")]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(dir.join(f)).ok())
+        .any(|t| {
+            t.lines().any(|l| {
+                l.starts_with("/usr/share/APPLaunch/applications/") && l.ends_with(".desktop")
+            })
+        })
 }
 
 /// What autoremove would take now, with what each frees. A simulation
@@ -479,6 +540,7 @@ fn autoremove() -> i32 {
         }
     };
     let mut st = State::load();
+    clear_done_restart(&mut st);
     let mut rep = Reporter::new(true);
     let seen: Vec<String> = st.unused.iter().map(|u| u.name.clone()).collect();
     let gone: Vec<String> = simulate_autoremove()
@@ -501,6 +563,7 @@ fn autoremove() -> i32 {
         }
     }
     save(&st);
+    post_notices(&notify::system_dir(), &st);
     0
 }
 
@@ -583,6 +646,8 @@ fn install() -> i32 {
         }
     };
     let mut st = State::load();
+    // A restart already done is not owed again by this install.
+    clear_done_restart(&mut st);
     let mut rep = Reporter::new(true);
     let result = install_steps(&mut st, &mut rep);
     match result {
@@ -596,7 +661,7 @@ fn install() -> i32 {
         }
     }
     save(&st);
-    post_notice(&st);
+    post_notices(&notify::system_dir(), &st);
     0
 }
 
@@ -620,11 +685,12 @@ fn install_steps(st: &mut State, rep: &mut Reporter) -> Result<(), (Outcome, Str
     // The list holds migration packages and their libraries too: only
     // apt knows which of them the upgrade itself brings.
     let extra = settle();
+    // Also writes the pins the upgrade reads.
+    let sim = simulate_upgrade()?;
     let count = if extra.is_empty() {
         st.packages.len() as u32
     } else {
-        run(&["apt-get", "-s", "-q", "upgrade", "--with-new-pkgs"])
-            .map_or(st.packages.len(), |sim| apt::simulate(&sim).0.len()) as u32
+        apt::simulate(&sim).0.len() as u32
     };
     let needs = st.needs();
     let total = st.download();
@@ -766,9 +832,12 @@ fn apt_get(rep: &mut Reporter, count: u32, total: u64, verb: &[&str]) -> (Option
     rep.p.m = count;
     rep.write(true);
     let mut dpkg = false;
+    let pins = pins_option();
     let mut args = vec![
         "-y",
         "-q",
+        "-o",
+        &pins,
         "-o",
         "APT::Status-Fd=3",
         "-o",
@@ -982,10 +1051,16 @@ fn report(rep: &mut Reporter, s: &apt::Status) {
             if p.phase != Phase::Install {
                 p.phase = Phase::Install;
                 p.n = 0;
+                rep.installed = 0;
             }
             if what.starts_with("Installed ") {
-                p.n = (p.n + 1).min(p.m.max(1));
+                rep.installed += 1;
             }
+            // A big upgrade unpacks every package before it configures any.
+            // Its "Installed" lines alone would hold the count near 0 for
+            // most of the run, and apt's percent alone can stop short of 100.
+            let done = (percent.clamp(0.0, 100.0) * p.m as f32 / 100.0) as u32;
+            p.n = p.n.max(rep.installed.max(done).min(p.m.max(1)));
             p.percent = Some(percent.clamp(0.0, 100.0) as u8);
             if !rep.keep_item {
                 p.item = pkg.clone();
@@ -1145,24 +1220,15 @@ fn clear_done_restart(st: &mut State) {
     }
 }
 
-/// The notice: updates ready, a restart owed, or none.
-fn post_notice(st: &State) {
-    let dir = notify::system_dir();
+/// The notices in `dir`: updates ready, and a restart owed. Each is
+/// removed once it is no longer true.
+fn post_notices(dir: &Path, st: &State) {
     let n = st.packages.len();
-    let notice = if st.restart != Restart::None {
-        Some(Notice {
-            title: "Restart to finish updating".into(),
-            body: match st.restart {
-                Restart::Device => "The new kernel and system start then".into(),
-                _ => "Gh0st restarts. Open apps close".into(),
-            },
-            tone: notify::Tone::Warning,
-            ..Notice::default()
-        })
-    } else if n > 0 {
-        // Still true after a failed run: the list is what the last good
-        // check found.
-        Some(Notice {
+    // Still true after a failed run: the list is what the last good check
+    // found.
+    let ready = (n > 0).then(|| {
+        let mut ready = Notice {
+            tag: TAG.into(),
             title: if n == 1 {
                 "1 update ready".into()
             } else {
@@ -1170,31 +1236,50 @@ fn post_notice(st: &State) {
             },
             body: summary(st),
             count: n as u32,
+            time: now(),
+            until: Until::Poster,
             ..Notice::default()
-        })
-    } else {
-        None
-    };
-    match notice {
-        Some(mut n) => {
-            n.app = POSTER.into();
-            n.tag = TAG.into();
-            n.open = APP.into();
-            n.time = now();
-            // The same news again keeps its time, so a dismissed notice
-            // stays dismissed until something changes.
-            let old = notify::read_dir(&dir, true)
-                .into_iter()
-                .find(|o| o.app == POSTER && o.tag == TAG);
-            if let Some(o) = old.filter(|o| o.title == n.title && o.body == n.body) {
-                n.time = o.time;
-            }
-            if let Err(e) = notify::post(&dir, &n) {
-                eprintln!("gh0st update: notice: {e}");
-            }
+        };
+        // The same news again keeps its time, so a dismissed notice stays
+        // dismissed until something changes.
+        let old = notify::read_dir(dir, true)
+            .into_iter()
+            .find(|o| o.app == POSTER && o.tag == TAG);
+        if let Some(o) = old.filter(|o| o.title == ready.title && o.body == ready.body) {
+            ready.time = o.time;
         }
-        None => {
-            let _ = notify::remove(&dir, POSTER, TAG);
+        ready
+    });
+    let restart = (st.restart != Restart::None).then(|| Notice {
+        tag: RESTART_TAG.into(),
+        title: "Restart to finish updating".into(),
+        body: match st.restart {
+            Restart::Device => "The new kernel and system start then".into(),
+            _ => "Gh0st restarts. Open apps close".into(),
+        },
+        tone: notify::Tone::Warning,
+        // The install's time, as `update::restart_done` counts: the shell
+        // hides it once the device or Gh0st starts after the install, even
+        // before the engine runs again.
+        time: st.installed,
+        until: match st.restart {
+            Restart::Device => Until::Boot,
+            _ => Until::Shell,
+        },
+        ..Notice::default()
+    });
+    for (tag, notice) in [(TAG, ready), (RESTART_TAG, restart)] {
+        match notice {
+            Some(mut n) => {
+                n.app = POSTER.into();
+                n.open = APP.into();
+                if let Err(e) = notify::post(dir, &n) {
+                    eprintln!("gh0st update: notice: {e}");
+                }
+            }
+            None => {
+                let _ = notify::remove(dir, POSTER, tag);
+            }
         }
     }
 }
@@ -1375,5 +1460,118 @@ mod tests {
         );
         assert_eq!((rep.p.n, rep.p.m, rep.p.item.as_str()), (2, 2, "x"));
         std::mem::forget(rep);
+    }
+
+    #[test]
+    fn unpacking_alone_moves_the_count() {
+        let mut rep = Reporter::new(true);
+        rep.p.m = 174;
+        for (pct, pkg) in [(1.0, "a"), (20.0, "b"), (45.5, "c")] {
+            report(
+                &mut rep,
+                &apt::status(&format!("pmstatus:{pkg}:{pct}:Unpacking {pkg} (arm64)")),
+            );
+        }
+        assert_eq!(rep.p.n, 79);
+        report(
+            &mut rep,
+            &apt::status("pmstatus:c:10.0:Unpacking c (arm64)"),
+        );
+        assert_eq!(rep.p.n, 79, "the count never goes back");
+        report(
+            &mut rep,
+            &apt::status("pmstatus:z:100.0:Installed z (arm64)"),
+        );
+        assert_eq!(rep.p.n, 174);
+        std::mem::forget(rep);
+    }
+
+    #[test]
+    fn the_count_reaches_the_total_only_at_the_end() {
+        // apt's percent for an upgrade of 174: every package unpacks in the
+        // first half, then each one's "Installed" line comes in the second.
+        let m = 174;
+        let mut rep = Reporter::new(true);
+        rep.p.m = m;
+        let mut lines = Vec::new();
+        for i in 0..m {
+            let pct = i as f32 * 50.0 / m as f32;
+            lines.push(format!("pmstatus:p{i}:{pct}:Unpacking p{i} (arm64)"));
+        }
+        for i in 0..m {
+            let pct = 50.0 + (i + 1) as f32 * 50.0 / m as f32;
+            lines.push(format!("pmstatus:p{i}:{pct}:Installed p{i} (arm64)"));
+        }
+        let last = lines.len() - 1;
+        let mut was = 0;
+        for (k, line) in lines.iter().enumerate() {
+            report(&mut rep, &apt::status(line));
+            assert!(rep.p.n >= was, "back from {was} at {line}");
+            if k < last {
+                assert!(rep.p.n < m, "{} of {m} at {line}", rep.p.n);
+            }
+            was = rep.p.n;
+        }
+        assert_eq!(rep.p.n, m);
+
+        // apt's percent can stop short: the Installed lines still finish it.
+        let mut rep = Reporter::new(true);
+        rep.p.m = 3;
+        for pkg in ["a", "b", "c"] {
+            report(
+                &mut rep,
+                &apt::status(&format!("pmstatus:{pkg}:10.0:Installed {pkg} (arm64)")),
+            );
+        }
+        assert_eq!(rep.p.n, 3);
+        report(
+            &mut rep,
+            &apt::status("pmstatus:d:99.0:Installed d (arm64)"),
+        );
+        assert_eq!(rep.p.n, 3, "never past the total");
+        std::mem::forget(rep);
+    }
+
+    #[test]
+    fn updates_and_a_restart_are_two_notices_that_end_on_their_own() {
+        let dir = std::env::temp_dir().join(format!("gh0st-update-notices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let read = |tag: &str| {
+            notify::read_dir(&dir, true)
+                .into_iter()
+                .find(|n| n.tag == tag)
+        };
+        let mut st = State {
+            packages: vec![pkg("tzdata", Group::System, 300_000)],
+            ..State::default()
+        };
+        post_notices(&dir, &st);
+        let ready = read(TAG).unwrap();
+        assert_eq!(ready.title, "1 update ready");
+        assert_eq!(ready.until, Until::Poster);
+        assert_eq!(ready.open, APP);
+        assert!(read(RESTART_TAG).is_none());
+
+        // An install of gh0st that left one held back.
+        st.installed = 1_796_904_448;
+        st.restart = Restart::Shell;
+        post_notices(&dir, &st);
+        let restart = read(RESTART_TAG).unwrap();
+        assert_eq!(restart.time, st.installed, "the install's time");
+        assert_eq!(restart.until, Until::Shell);
+        assert!(restart.over(0, st.installed + 1), "Gh0st started after it");
+        assert!(!restart.over(0, st.installed - 1));
+        assert_eq!(read(TAG).unwrap().time, ready.time, "the same news");
+
+        st.restart = Restart::Device;
+        post_notices(&dir, &st);
+        assert_eq!(read(RESTART_TAG).unwrap().until, Until::Boot);
+
+        // All done: both go.
+        st.packages.clear();
+        st.restart = Restart::None;
+        post_notices(&dir, &st);
+        assert!(notify::read_dir(&dir, true).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

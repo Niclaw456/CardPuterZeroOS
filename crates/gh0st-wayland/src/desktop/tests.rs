@@ -34,8 +34,11 @@ impl Fake {
     fn done(&mut self, m: &Message) {
         assert_eq!((m.object, m.opcode), (DISPLAY, 0), "expected a sync");
         let cb = Args::new(&m.body).uint().unwrap();
-        self.send(Writer::new(cb, 0).uint(0));
-        self.send(Writer::new(DISPLAY, 1).uint(cb));
+        // One write: a client that is done after the callback may hang up
+        // before a second write, which would then fail with EPIPE.
+        let mut out = Writer::new(cb, 0).uint(0).finish().unwrap();
+        out.extend(Writer::new(DISPLAY, 1).uint(cb).finish().unwrap());
+        self.s.write_all(&out).unwrap();
     }
 
     fn global(&mut self, registry: u32, name: u32, iface: &str, version: u32) {

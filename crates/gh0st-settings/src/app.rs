@@ -15,7 +15,7 @@ use crate::model::{
 use crate::model::{bt, net, output};
 use gh0st_app::prelude::*;
 use gh0st_app::{codes, cycle, system};
-use gh0st_core::apps::{self, Dirs, Layout};
+use gh0st_core::apps::{self, Dirs, Layout, Sort};
 use gh0st_core::backlight::Backlight;
 use gh0st_core::config::{self, Config, key};
 use gh0st_core::hotspot;
@@ -251,6 +251,10 @@ pub struct Settings {
     /// Blocks or unblocks a radio; tests pass one that never touches the
     /// host's.
     radios: fn(rfkill::Radio, bool) -> std::io::Result<()>,
+    /// An app's mark on Bluetooth it turned on (`rfkill::borrowed_path`).
+    /// The user turning it on clears it, so the session leaves it on after
+    /// a power off.
+    bt_mark: Option<PathBuf>,
     /// BlueZ, once joined; None when there is none.
     bt: Option<Bluez>,
     bt_watch: Option<Watch>,
@@ -284,6 +288,7 @@ impl Settings {
             finish_when_idle: false,
             net_again: false,
             radios: rfkill::set,
+            bt_mark: rfkill::borrowed_path(),
             bt: None,
             bt_watch: None,
             bt_scan: None,
@@ -300,6 +305,12 @@ impl Settings {
     /// Settings with its own radio switch, for tests.
     pub fn with_radios(mut self, f: fn(rfkill::Radio, bool) -> std::io::Result<()>) -> Settings {
         self.radios = f;
+        self
+    }
+
+    /// Settings with its own Bluetooth mark, for tests.
+    pub fn with_bt_mark(mut self, mark: Option<PathBuf>) -> Settings {
+        self.bt_mark = mark;
         self
     }
 
@@ -404,6 +415,7 @@ impl Settings {
             .and_then(|bl| bl.get().map(|r| bl.percent(r)));
         s.dark_secs = config.dark_secs();
         s.layout = Layout::of(&config);
+        s.sort = Sort::of(&config);
         // The SDK switches the theme only after this key is handled, so the
         // file, not the theme, has the palette just picked.
         s.pixel_font = config.pixel_font();
@@ -422,6 +434,7 @@ impl Settings {
         };
         s.animations = config.animations();
         s.clipboard_keep = config.get_bool(key::CLIPBOARD_KEEP).unwrap_or(false);
+        s.lock_media = config.lock_media();
         s.recent_remember = config.get_bool(key::RECENT_REMEMBER).unwrap_or(true);
         s.drive_automount = config.drive_automount();
         s.recent_count = std::env::var_os("HOME")
@@ -455,6 +468,7 @@ impl Settings {
                         && !a.ours
                         && apps::exempt(&a, out(&a)) != Some(apps::Exempt::BuiltIn),
                     ours: a.ours,
+                    nettools: a.entry.permissions.contains(&"nettools"),
                     icon: config
                         .get_str(&apps::app_key(&a.file, "icon"))
                         .unwrap_or("")
@@ -696,6 +710,10 @@ impl Settings {
                 let l = self.state.layout.step(if d < 0 { -1 } else { 1 });
                 cx.settings().set_str(key::HOME_LAYOUT, l.config_name());
             }
+            Setting::Sort => {
+                let o = self.state.sort.step(if d < 0 { -1 } else { 1 });
+                cx.settings().set_str(key::HOME_SORT, o.config_name());
+            }
             Setting::Palette => {
                 let all = palettes(cx);
                 let i = all
@@ -731,6 +749,10 @@ impl Settings {
             Setting::ClipboardKeep => {
                 cx.settings()
                     .set_bool(key::CLIPBOARD_KEEP, !self.state.clipboard_keep);
+            }
+            Setting::LockMedia => {
+                cx.settings()
+                    .set_bool(key::LOCK_MEDIA, !self.state.lock_media);
             }
             Setting::DriveAutomount => {
                 cx.settings()
@@ -815,6 +837,21 @@ impl Settings {
                 } else {
                     "Counts from the next time it opens"
                 });
+            }
+            // Root's list, behind the password, as Isolation.
+            Setting::AppNetTools(file) => {
+                let on = !self.app(file).is_some_and(|a| a.isolation.grants.nettools);
+                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
+                let done = if on {
+                    "Network tools on, from its next start"
+                } else {
+                    "Network tools off"
+                };
+                self.helper(
+                    cx,
+                    &["nettools", &stem, if on { "on" } else { "off" }],
+                    done,
+                );
             }
             Setting::AppPinned(file) => {
                 let name = self.app(file).map(|a| a.name.clone()).unwrap_or_default();
@@ -1002,6 +1039,9 @@ impl Settings {
                 self.bt_open(cx);
                 let on = self.state.bt_on;
                 self.state.bt_on = !on;
+                if !on && let Some(mark) = &self.bt_mark {
+                    rfkill::mark_borrowed(mark, false);
+                }
                 // Stock boots with the radio blocked. The session ACL
                 // usually allows the unblock; the helper covers the rest.
                 let blocked = !on && (self.radios)(rfkill::Radio::Bluetooth, false).is_err();
@@ -2172,6 +2212,7 @@ impl Settings {
                 path: d.path.clone(),
                 mac: d.address.clone(),
                 name: d.name.clone(),
+                icon: d.icon.clone(),
                 paired: d.paired,
                 connected: d.connected,
             })
@@ -2240,6 +2281,7 @@ impl Settings {
                     cx.toast(&format!("Type {code:06} on {name}, then Enter"));
                 }
                 BtEvent::AskEnded => cx.toast("Pairing stopped"),
+                BtEvent::ScanFailed(why) => fail(cx, &bt::scan_failed(&why)),
                 BtEvent::PowerFailed(_) => fail(cx, "Bluetooth didn't turn on"),
                 BtEvent::Failed(why) => {
                     if self.top().0 == PageId::Bluetooth {
@@ -2253,6 +2295,13 @@ impl Settings {
             }
         }
         self.bt_sync();
+        // No scan runs: refused, off, or stopped for a pairing. Its timer
+        // would only say "Nothing found", or cut short the next one.
+        if !self.state.bt_scanning
+            && let Some(t) = self.bt_scan.take()
+        {
+            cx.cancel(t);
+        }
         // A watch draws only when asked: during a scan most signals are
         // signal strength, which the page doesn't show.
         if self.bt_shown() != before {
@@ -2632,6 +2681,14 @@ impl Settings {
                                 {
                                     a.isolation.sandbox = on;
                                     a.exempt = (!on).then_some(apps::Exempt::User);
+                                }
+                            }
+                            Some("nettools") => {
+                                let on = call.args.get(2).map(String::as_str) == Some("on");
+                                let file = format!("{}.desktop", call.args[1]);
+                                if let Some(a) = self.state.apps.iter_mut().find(|a| a.file == file)
+                                {
+                                    a.isolation.grants.nettools = on;
                                 }
                             }
                             _ => {}
@@ -3112,8 +3169,10 @@ impl Page for Settings {
                     self.refresh(cx);
                 }
                 Some(Edit::Submit) => self.activate(cx),
+                // A caret key: the list stays.
+                Some(_) => {}
                 // Fn+F and Fn+X move, as in any search.
-                _ => self.page_or_list_key(key, cx),
+                None => self.page_or_list_key(key, cx),
             }
             self.flush(cx);
             return;

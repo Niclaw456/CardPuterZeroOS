@@ -1,0 +1,17 @@
+--- a/CardputerZero/cardputerzero-v5-overlay.dts
++++ b/CardputerZero/cardputerzero-v5-overlay.dts
+@@ -499,4 +499,14 @@
+             };
+         };
+     };
++
++    /* Without a country map brcmfmac never sends the Wi-Fi country to this
++       chip's firmware. The trivial map sends the ISO code at revision 0,
++       as the firmware's own table names every country. */
++    fragment@7 {
++        target-path = "/soc/mmcnr@7e300000/wifi@1";
++        __overlay__ {
++            brcm,ccode-map-trivial;
++        };
++    };
+ };

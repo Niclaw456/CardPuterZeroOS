@@ -1,5 +1,7 @@
 //! The home screen: every app as a grid of tiles, a list of rows, or one
 //! row of cards as stock's slider, the user's pick (`gh0st.home_layout`).
+//! What isn't pinned keeps the default order, or sorts by name or newest
+//! install first (`gh0st.home_sort`).
 //! Nav mode moves and opens. Search mode, entered with S, filters as you
 //! type.
 //!
@@ -15,18 +17,21 @@
 //! an ease-out, and the shell draws frames only while one runs.
 
 use crate::motion::{self, lerp, lerp_rect};
+use gh0st_core::keys::Key;
+use gh0st_core::line::{LineEdit, Outcome};
 use gh0st_core::search::score;
 use gh0st_ui::Canvas;
 use gh0st_ui::geom::Rect;
 use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::image::Image;
+use gh0st_ui::marquee::Marquee;
 use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets::{self, AppItem, Status, Visual};
 use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub use gh0st_core::apps::Layout;
+pub use gh0st_core::apps::{Layout, Sort};
 
 /// A row of home's menu.
 pub struct MenuRow<'a> {
@@ -129,7 +134,17 @@ pub fn draw_menu(c: &mut Canvas, t: &Theme, rows: &[MenuRow], sel: usize, top: u
     // The chip on 8 says whose menu it is.
     for &(i, rr) in &place.rows {
         let r = &rows[i];
-        widgets::menu_row(c, t, rr, &r.row(t), r.keys, place.keys_w, i == sel, r.dim);
+        widgets::menu_row(
+            c,
+            t,
+            rr,
+            &r.row(t),
+            r.keys,
+            place.keys_w,
+            i == sel,
+            r.dim,
+            None,
+        );
     }
     if let (Some(&(_, first)), Some(&(_, last))) = (place.rows.first(), place.rows.last()) {
         let track = Rect::new(first.x, first.y, first.w, last.bottom() - first.y);
@@ -249,6 +264,9 @@ pub struct Entry {
     /// A folder's tile, made by home from its apps. Its `id` and `name` are
     /// the folder's name.
     pub is_folder: bool,
+    /// The scan that first saw the app, newest highest, for
+    /// [`Sort::Installed`]. A folder's tile takes its newest app's.
+    pub seen: u64,
 }
 
 const GLIDE_MS: u64 = 80;
@@ -359,8 +377,9 @@ type Anim = motion::Anim<Motion>;
 
 pub struct Home {
     layout: Layout,
+    sort: Sort,
     mode: Mode,
-    query: String,
+    query: LineEdit,
     entries: Vec<Entry>,
     /// The pins file's lines: an app's file, or `folder:<name>`.
     pins: Vec<String>,
@@ -379,9 +398,14 @@ pub struct Home {
     art: (i32, i32),
     animations: bool,
     anim: Option<Anim>,
-    /// The selected name's slide, set as each frame draws.
-    marquee: Cell<Marquee>,
-    /// The time of the frame being drawn, for the grid's marquee.
+    /// The selected name, sliding once when it is too long.
+    marquee: Marquee,
+    /// Something lies over home, such as its menu: nothing slides.
+    covered: bool,
+    /// The grid's selected tile name, scrolling when cut off (ZeroSpace),
+    /// set as each frame draws.
+    tile_marquee: Cell<TileMarquee>,
+    /// The time of the frame being drawn, for the tile's scroll.
     drawn_at: Cell<u64>,
 }
 
@@ -389,8 +413,9 @@ impl Home {
     pub fn new(entries: Vec<Entry>, pins: &[String], layout: Layout, t: &Theme) -> Home {
         let mut h = Home {
             layout,
+            sort: Sort::Default,
             mode: Mode::Nav,
-            query: String::new(),
+            query: LineEdit::new(),
             entries: with_folders(entries, art_sizes(t)),
             pins: pins.to_vec(),
             order: Vec::new(),
@@ -401,12 +426,31 @@ impl Home {
             geo: Geo::new(t),
             art: art_sizes(t),
             animations: true,
+            marquee: Marquee::default(),
+            covered: false,
             anim: None,
-            marquee: Cell::new(Marquee::default()),
+            tile_marquee: Cell::new(TileMarquee::default()),
             drawn_at: Cell::new(0),
         };
         h.refilter();
         h
+    }
+
+    pub fn sort(&self) -> Sort {
+        self.sort
+    }
+
+    /// Orders the level again, keeping what is selected.
+    pub fn set_sort(&mut self, sort: Sort) {
+        if self.sort == sort {
+            return;
+        }
+        let selected = self.shown.get(self.selected).copied();
+        self.sort = sort;
+        self.refilter();
+        if let Some(pos) = selected.and_then(|entry| self.shown.iter().position(|&i| i == entry)) {
+            self.select(pos);
+        }
     }
 
     /// The folder open, if one is.
@@ -495,7 +539,7 @@ impl Home {
     }
 
     pub fn query(&self) -> &str {
-        &self.query
+        self.query.text()
     }
 
     /// Where the selection is among the tiles shown.
@@ -683,13 +727,28 @@ impl Home {
     }
 
     pub fn type_char(&mut self, ch: char) {
-        self.query.push(ch);
-        self.refilter();
+        if self.query.insert(ch) {
+            self.refilter();
+        }
     }
 
-    pub fn backspace(&mut self) {
-        self.query.pop();
-        self.refilter();
+    /// A key in search: it types, deletes or moves the caret. A caret move
+    /// keeps the selection.
+    pub fn search_key(&mut self, k: &Key) -> Outcome {
+        let out = self.query.key(k);
+        if out == Outcome::Changed {
+            self.refilter();
+        }
+        out
+    }
+
+    /// Search: `d` results on, in their order, in every layout.
+    pub fn walk(&mut self, d: i32, now: u64) {
+        match self.layout {
+            Layout::Grid => self.move_by(d, 0, now),
+            Layout::List => self.move_by(0, d, now),
+            Layout::Row => self.move_row(d, now),
+        }
     }
 
     /// Esc in search: back to nav mode with every app shown.
@@ -843,7 +902,8 @@ impl Home {
     }
 
     /// One level's items: home's folders and apps in none, or a folder's
-    /// apps. Pins lead, in pin order; the rest keep the order they came in.
+    /// apps. Pins lead, in pin order; the rest follow the sort, and keep the
+    /// order they came in where it ties.
     fn level(&self, folder: &str) -> Vec<usize> {
         let mut items: Vec<usize> = (0..self.entries.len())
             .filter(|&i| {
@@ -851,15 +911,20 @@ impl Home {
                 (e.is_folder && folder.is_empty()) || (!e.is_folder && e.folder == folder)
             })
             .collect();
-        items.sort_by_cached_key(|&i| {
-            let e = &self.entries[i];
-            let key = pin_key(e);
-            let placed = self.order.iter().position(|o| *o == key);
-            (
-                self.pin(e).unwrap_or(usize::MAX),
-                placed.unwrap_or(usize::MAX),
-            )
-        });
+        match self.sort {
+            // Default: the order the user set by hand (Move), then the
+            // order apps came in.
+            Sort::Default => items.sort_by_cached_key(|&i| {
+                let key = pin_key(&self.entries[i]);
+                self.order
+                    .iter()
+                    .position(|o| *o == key)
+                    .unwrap_or(usize::MAX)
+            }),
+            Sort::Name => items.sort_by_cached_key(|&i| self.entries[i].name.to_lowercase()),
+            Sort::Installed => items.sort_by_key(|&i| std::cmp::Reverse(self.entries[i].seen)),
+        }
+        items.sort_by_cached_key(|&i| self.pin(&self.entries[i]).unwrap_or(usize::MAX));
         items
     }
 
@@ -917,7 +982,7 @@ impl Home {
             self.anim = None;
             return;
         }
-        let q = self.query.to_lowercase();
+        let q = self.query.text().to_lowercase();
         let mut ranked: Vec<(u8, usize)> = self
             .entries
             .iter()
@@ -937,21 +1002,45 @@ impl Home {
         self.anim = None;
     }
 
+    /// Something lies over home, such as its menu or a card: no name
+    /// slides under it.
+    pub fn set_covered(&mut self, on: bool) {
+        self.covered = on;
+    }
+
+    /// When a long name next slides. Apart from [`next_frame`]
+    /// (Home::next_frame): a slide steps a pixel at a time and needs no
+    /// paced frames.
+    pub fn marquee_at(&self) -> Option<u64> {
+        self.marquee.next_at()
+    }
+
+    /// True when a long name is due to slide, once per wake.
+    pub fn marquee_due(&self, now: u64) -> bool {
+        self.marquee.take_due(now)
+    }
+
+    /// A key may change what is selected: a long name starts from rest.
+    /// True when one was sliding, so home must draw again.
+    pub fn reset_marquee(&self) -> bool {
+        self.marquee.reset()
+    }
+
     /// When the next animation frame is due, if anything moves.
     pub fn next_frame(&self, now: u64) -> Option<u64> {
         match self.anim {
             Some(a) => Some(a.next_frame(now)),
-            None => self.marquee.get().slide(now).1,
+            None => self.tile_marquee.get().slide(now).1,
         }
     }
 
     /// The selected name's shift now. A new selection starts it over; a
     /// name that fits, or a moving screen, holds it still.
-    fn marquee_at(&self, over: i32, now: u64) -> i32 {
+    fn tile_shift(&self, over: i32, now: u64) -> i32 {
         let key = self.shown.get(self.selected).copied();
-        let mut m = self.marquee.get();
+        let mut m = self.tile_marquee.get();
         if m.key != key {
-            m = Marquee {
+            m = TileMarquee {
                 key,
                 since: now,
                 over: 0,
@@ -961,10 +1050,10 @@ impl Home {
         // While the screen moves, the slide waits to start after it.
         if self.anim.is_some() {
             m.since = now;
-            self.marquee.set(m);
+            self.tile_marquee.set(m);
             return 0;
         }
-        self.marquee.set(m);
+        self.tile_marquee.set(m);
         m.slide(now).0
     }
 
@@ -977,8 +1066,8 @@ impl Home {
 
     pub fn draw(&self, c: &mut Canvas, t: &Theme, status: &Status, now: u64) {
         self.drawn_at.set(now);
-        // Not a grid: no slide unless the row's middle card sets one.
-        self.marquee_at(0, now);
+        // Not a grid: the tile's scroll rests.
+        self.tile_shift(0, now);
         c.clear(widgets::body(t), t.c.bg);
         match self.open.as_deref().filter(|_| self.mode == Mode::Nav) {
             Some(name) => {
@@ -992,19 +1081,26 @@ impl Home {
             None => widgets::status_bar(c, t, status),
         }
         if self.shown.is_empty() {
-            let msg = format!("No app matches \u{201c}{}\u{201d}", self.query);
+            let msg = format!("No app matches \u{201c}{}\u{201d}", self.query.text());
             widgets::text_centre(c, t.f.body, widgets::content(t), &msg, t.c.muted);
         } else {
             let old = c.set_clip(widgets::body(t));
+            // A long name slides once the selection rests and nothing
+            // covers home.
+            let glides = self.anim.is_some_and(|a| !a.done(now));
+            let still = self.animations && !glides && !self.covered;
+            let slide = still.then_some(&self.marquee);
+            self.marquee.begin(now);
             match self.layout {
                 Layout::Grid => self.draw_grid(c, t, now),
-                Layout::List => self.draw_list(c, t, now),
-                Layout::Row => self.draw_row(c, t, now),
+                Layout::List => self.draw_list(c, t, now, slide),
+                Layout::Row => self.draw_row(c, t, now, slide),
             }
+            self.marquee.end();
             c.set_clip(old);
         }
         match self.mode {
-            Mode::Search => widgets::search_bar(c, t, &self.query),
+            Mode::Search => widgets::search_bar(c, t, self.query.text(), self.query.caret()),
             Mode::Nav => {
                 widgets::action_bar(c, t, &chips(false, self.open.is_some()));
                 // Which page of the grid: a scrollbar in the right margin, as
@@ -1048,7 +1144,7 @@ impl Home {
             let item = self.item(t, index, false);
             if index == self.selected {
                 let over = widgets::tile_label_over(t, r, item.label, true);
-                let off = self.marquee_at(over, self.drawn_at.get());
+                let off = self.tile_shift(over, self.drawn_at.get());
                 widgets::tile_content_scrolled(c, t, r, &item, true, off);
             } else {
                 widgets::tile_content(c, t, r, &item, false);
@@ -1088,7 +1184,7 @@ impl Home {
     /// side, each with its name under it. Mid-slide, each card moves and
     /// grows or shrinks from one place `dir` over, and the ones leaving or
     /// arriving come from off the screen.
-    fn draw_row(&self, c: &mut Canvas, t: &Theme, now: u64) {
+    fn draw_row(&self, c: &mut Canvas, t: &Theme, now: u64, slide: Option<&Marquee>) {
         let (dir, p) = match self.anim {
             Some(
                 a @ Anim {
@@ -1133,16 +1229,18 @@ impl Home {
                 let pc = if centre { t.c.accent } else { t.c.muted };
                 icon::draw(c, "pin", IconSize::Tiny, x, y - (f.cap() + s) / 2, pc);
             }
-            let off = if centre {
-                self.marquee_at((f.measure(&e.name) - room).max(0), now)
-            } else {
-                0
+            let over = f.measure(&e.name) - room;
+            let dx = match slide {
+                Some(m) if centre && over > 0 => {
+                    m.offset(t, &e.name, Rect::new(x + pin, y, room, 0), over)
+                }
+                _ => 0,
             };
-            f.draw_scrolled(c, x + pin, y, &e.name, room, off, col);
+            f.draw_slid(c, x + pin, y, &e.name, room, dx, col);
         }
     }
 
-    fn draw_list(&self, c: &mut Canvas, t: &Theme, now: u64) {
+    fn draw_list(&self, c: &mut Canvas, t: &Theme, now: u64, slide: Option<&Marquee>) {
         let to = self.frame(self.selected, self.top);
         let (frame, offset) = match self.anim {
             Some(
@@ -1177,7 +1275,8 @@ impl Home {
             let r = self.geo.row(slot);
             let r = Rect::new(r.x + dx, r.y + offset, r.w, r.h);
             let item = self.item(t, index as usize, true);
-            widgets::app_row_content(c, t, r, &item, index as usize == self.selected);
+            let selected = index as usize == self.selected;
+            widgets::app_row_content(c, t, r, &item, selected, slide);
         }
         c.set_clip(old);
         let track = self.geo.list;
@@ -1226,6 +1325,7 @@ fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
             count: folder_count(&apps, &e.folder),
             folder: String::new(),
             is_folder: true,
+            seen: inside.iter().map(|a| a.seen).max().unwrap_or(0),
         });
     }
     // Tiles are in first-app order, so the next one waits for its first app.
@@ -1369,7 +1469,7 @@ pub fn visual<'a>(t: &Theme, icon: &'a Icon, name: &str, size: Size) -> Visual<'
 /// A selected name too long for its tile slides left to its end and back,
 /// twice, then rests at its start.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Marquee {
+struct TileMarquee {
     /// The selected entry, so a new one starts over.
     key: Option<usize>,
     since: u64,
@@ -1377,7 +1477,7 @@ struct Marquee {
     over: i32,
 }
 
-impl Marquee {
+impl TileMarquee {
     const REST_MS: u64 = 1000;
     const PX_PER_S: u64 = 30;
     const FRAME_MS: u64 = 50;
@@ -1426,8 +1526,79 @@ mod tests {
                 count: 0,
                 folder: String::new(),
                 is_folder: false,
+                seen: 0,
             })
             .collect()
+    }
+
+    #[test]
+    fn sort_by_name_keeps_pins_first_and_covers_folders() {
+        let mut h = foldered(Layout::Grid);
+        h.pins = vec!["store".into(), "terminal".into()];
+        h.set_sort(Sort::Name);
+        let ordered = names(&h);
+        assert_eq!(&ordered[..2], &["Store", "Terminal"]);
+        let mut rest = ordered[2..].to_vec();
+        rest.sort_by_key(|s| s.to_lowercase());
+        assert_eq!(&ordered[2..], rest.as_slice());
+        h.set_sort(Sort::Default);
+        assert_eq!(&names(&h)[..2], &["Store", "Terminal"]);
+    }
+
+    /// Settings and Music came in a later scan, Music the latest.
+    fn installed() -> Home {
+        let mut entries = foldered_entries();
+        for e in &mut entries {
+            e.seen = match e.id.as_str() {
+                "settings" => 1,
+                "music" => 2,
+                _ => 0,
+            };
+        }
+        let mut h = Home::new(entries, &["store".into()], Layout::Grid, &Theme::default());
+        h.set_sort(Sort::Installed);
+        h
+    }
+
+    #[test]
+    fn installed_puts_the_newest_first_after_the_pins_and_folders_follow_their_newest() {
+        let mut h = installed();
+        // Media holds Music, the newest; the rest tie and keep their order.
+        assert_eq!(
+            names(&h),
+            [
+                "Store",
+                "Media",
+                "Settings",
+                "Terminal",
+                "SSH",
+                "Files",
+                "Notes",
+                "Keyboard Guide"
+            ]
+        );
+        let media = h
+            .shown
+            .iter()
+            .position(|&i| h.entries[i].is_folder)
+            .unwrap();
+        h.select(media);
+        h.enter_folder(0);
+        assert_eq!(names(&h), ["Music", "Camera", "Recorder"]);
+    }
+
+    #[test]
+    fn a_new_sort_orders_home_without_a_rescan_and_keeps_the_selection() {
+        let mut h = installed();
+        let ssh = h
+            .shown
+            .iter()
+            .position(|&i| h.entries[i].id == "ssh")
+            .unwrap();
+        h.select(ssh);
+        h.set_sort(Sort::Default);
+        assert_eq!(names(&h)[..3], ["Store", "Terminal", "Settings"]);
+        assert_eq!(h.selected().map(|e| e.id.as_str()), Some("ssh"));
     }
 
     /// TEN with Camera, Music and Recorder in "Media".
@@ -1449,13 +1620,14 @@ mod tests {
                     String::new()
                 },
                 is_folder: false,
+                seen: 0,
             })
             .collect()
     }
 
     #[test]
     fn a_long_name_slides_twice_then_rests() {
-        let m = Marquee {
+        let m = TileMarquee {
             key: Some(0),
             since: 0,
             over: 30,
@@ -1465,7 +1637,7 @@ mod tests {
         assert_eq!(m.slide(2500), (30, Some(3000)));
         assert_eq!(m.slide(3000), (0, Some(4000)), "the second pass");
         assert_eq!(m.slide(6000), (0, None), "then still");
-        assert_eq!(Marquee::default().slide(0), (0, None));
+        assert_eq!(TileMarquee::default().slide(0), (0, None));
     }
 
     #[test]
@@ -1626,6 +1798,7 @@ mod tests {
                 count: 0,
                 folder: String::new(),
                 is_folder: false,
+                seen: 0,
             })
             .collect();
         h.replace_entries(none, &[]);
@@ -1824,6 +1997,147 @@ mod tests {
         h.cancel_search();
         assert_eq!(h.mode(), Mode::Nav);
         assert_eq!(h.shown.len(), TEN.len());
+    }
+
+    #[test]
+    fn a_caret_key_keeps_the_selection_and_up_down_walk_the_results() {
+        use gh0st_core::keys::{Key, State, code};
+        let key = |code, ch| Key {
+            code,
+            state: State::Press,
+            ch,
+            text: ch,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            fn_: false,
+        };
+        let mut h = home(&TEN, Layout::Grid);
+        h.start_search();
+        for c in "er".chars() {
+            h.type_char(c);
+        }
+        let found = h.shown.len();
+        assert!(found > 2);
+        h.walk(1, 0);
+        h.walk(1, 0);
+        assert_eq!(h.selected, 2, "one result at a time in the grid");
+        assert_eq!(h.search_key(&key(code::LEFT, None)), Outcome::Moved);
+        assert_eq!(h.selected, 2, "the caret moved, not the selection");
+        assert_eq!(h.search_key(&key(30, Some('a'))), Outcome::Changed);
+        assert_eq!(h.query(), "ear");
+        assert_eq!(h.selected, 0, "a new query starts at the top");
+        for _ in 0..TEN.len() {
+            h.walk(1, 0);
+        }
+        assert_eq!(h.selected, h.shown.len() - 1);
+        let mut l = home(&TEN, Layout::List);
+        l.start_search();
+        l.walk(1, 0);
+        assert_eq!(l.selected, 1, "one row, not a screen");
+    }
+
+    /// Draws home at `now` and returns the frame.
+    fn frame(h: &Home, now: u64) -> Vec<u16> {
+        let t = Theme::default();
+        let mut c = Canvas::new(t.m.width, t.m.height);
+        let status = Status {
+            dock: &[],
+            front: Some(0),
+            icon: "",
+            title: "",
+            context: "",
+            tabs: &[],
+            front_tab: 0,
+            item: None,
+            clock: "9:41",
+            battery: None,
+            net: widgets::Net::None,
+            bluetooth: false,
+            tools: false,
+            notices: 0,
+        };
+        h.draw(&mut c, &t, &status, now);
+        c.pixels().to_vec()
+    }
+
+    /// The wakes a slide takes from `now`, drawing at each.
+    fn slide_wakes(h: &Home, mut now: u64) -> u32 {
+        let mut n = 0;
+        while let Some(at) = h.marquee_at() {
+            assert!(at > now && n < 400, "a wake every step, and an end");
+            now = at;
+            assert!(h.marquee_due(now));
+            frame(h, now);
+            n += 1;
+        }
+        n
+    }
+
+    const LONG: &str = "A very long name for an app that does not fit";
+
+    #[test]
+    fn a_long_selected_name_slides_once_in_the_list_and_the_row() {
+        for layout in [Layout::List, Layout::Row] {
+            let h = home(&[LONG, "Clock"], layout);
+            let rest = frame(&h, 1000);
+            assert_eq!(h.marquee_at(), Some(1000 + gh0st_ui::marquee::PAUSE_MS));
+            frame(&h, 2500);
+            assert_ne!(frame(&h, 3000), rest, "{layout:?} slides");
+            let n = slide_wakes(&h, 3000);
+            assert!(n > 2, "{layout:?}: {n}");
+            assert_eq!(frame(&h, 60_000), rest, "{layout:?} rests");
+            assert_eq!(h.marquee_at(), None, "{layout:?} wakes no more");
+        }
+    }
+
+    #[test]
+    fn a_name_that_fits_a_grid_or_a_cover_starts_nothing() {
+        let short = home(&["Clock", LONG], Layout::List);
+        frame(&short, 1000);
+        assert_eq!(short.marquee_at(), None, "the selected name fits");
+        let grid = home(&[LONG, "Clock"], Layout::Grid);
+        frame(&grid, 1000);
+        assert_eq!(grid.marquee_at(), None, "tiles never slide");
+        let mut covered = home(&[LONG, "Clock"], Layout::List);
+        covered.set_covered(true);
+        frame(&covered, 1000);
+        assert_eq!(covered.marquee_at(), None, "under a menu");
+        let mut off = home(&[LONG, "Clock"], Layout::List);
+        off.set_animations(false);
+        frame(&off, 1000);
+        assert_eq!(off.marquee_at(), None, "animations off");
+    }
+
+    #[test]
+    fn a_name_reached_by_a_glide_slides_once_it_lands() {
+        for layout in [Layout::List, Layout::Row] {
+            let mut h = home(&["Clock", LONG], layout);
+            frame(&h, 1000);
+            h.reset_marquee();
+            match layout {
+                Layout::Row => h.move_row(1, 1000),
+                _ => h.move_by(0, 1, 1000),
+            }
+            let mut now = 1000;
+            while let Some(at) = h.next_frame(now) {
+                now = at.max(now + 1);
+                frame(&h, now);
+                h.settle(now);
+            }
+            assert!(h.marquee_at().is_some(), "{layout:?}: the last frame asks");
+        }
+    }
+
+    #[test]
+    fn a_key_starts_the_slide_over() {
+        let h = home(&[LONG, "Clock"], Layout::List);
+        frame(&h, 1000);
+        frame(&h, 3000);
+        slide_wakes(&h, 3000);
+        h.reset_marquee();
+        frame(&h, 60_000);
+        assert_eq!(h.marquee_at(), Some(60_000 + gh0st_ui::marquee::PAUSE_MS));
     }
 
     #[test]

@@ -11,6 +11,7 @@ usr/share/APPLaunch/applications/myapp.desktop
 usr/share/APPLaunch/bin/myapp                 launcher script, 0755
 usr/share/APPLaunch/apps/myapp/...            your code
 usr/share/APPLaunch/share/images/myapp.png    the icon
+usr/share/doc/myapp/copyright                 your licence
 usr/share/doc/myapp/gh0st-app-NOTICES.txt     an SDK app: the SDK's licences
 ```
 
@@ -19,8 +20,9 @@ Each starter's `build-deb.sh` builds this tree, from `Package`,
 keeps the SDK in its code folder (`apps/myapp/vendor/gh0st_app`, with
 `libgh0st_app.so.1`). One in C, C++ or Rust links it into the binary,
 which goes in `bin/` itself. Every SDK app ships the SDK's notices: its
-fonts, icons and code are under OFL, ISC, MIT and Apache-2.0 (`docs/sdk.md`,
-Licences). The app's own licence can be any.
+fonts, icons and code are under OFL, ISC, MIT, Apache-2.0, CC BY 4.0 and
+others, all listed in that file (`docs/sdk.md`, Licences). The app's
+own licence can be any.
 
 ## `DEBIAN/control`
 
@@ -39,12 +41,14 @@ Description: One line about the app
 
 - `Architecture` is `all` for Python and scripts, `arm64` for compiled code
   and for a Python app that carries the SDK's library.
+- Every package the app uses is in `Depends:`, `python3` and fonts too.
+  Only Debian's Essential packages may be assumed (`dependencies.md`).
 - Every dependency must be in Debian 13 (trixie) for arm64. If one is
   missing, Gh0st's Store refuses the install before it changes anything.
 - Don't use the name of a Debian package or a name starting with
   `gh0st`. The Store asks the user before an app replaces a Debian package
-  of its name, and a system update may later put that package back over
-  your app.
+  of its name. Gh0st's updates keep your app, but on stock firmware a
+  system update may put that package back over it.
 - Need a Python library that Debian lacks? Ship it inside your app folder
   (a vendored copy) and add that folder to `sys.path`. Don't run `pip` at
   install time.
@@ -58,9 +62,8 @@ Fine:
 
 - Add the device user to a group you need (`usermod -aG gpio "$user"`).
   New groups count from the user's next login, so a reboot may be needed.
-- Create a system group for your helper's socket.
-- `systemctl daemon-reload` and `systemctl enable --now` for a unit you
-  ship.
+- `systemctl daemon-reload` and `systemctl enable --now` for a socket
+  unit you ship (`services.md`). A service starts from its socket.
 - `udevadm control --reload-rules` for a udev rule you ship.
 - `systemd-tmpfiles --create` for a tmpfiles file you ship.
 
@@ -73,109 +76,38 @@ Not fine:
 - Masking, disabling or editing services and files that aren't yours.
 - Anything under `/root`, or a symlink from there.
 - `debconf` answers for other packages.
+- Files in `/etc/sudoers.d`, `NOPASSWD` lines, setuid or setgid files,
+  polkit rules. No app gets passwordless root, on stock either.
+- A service that runs as root, or one enabled at boot when a socket
+  could start it (`services.md`).
+- `apt install` from a script. Put the package in `Depends:`.
+- Adding the user to `sudo`, `adm`, `disk` or another group as strong as
+  root.
 
 `prerm` must stop and disable every unit you enabled.
 
-## Need a privilege? Ship a helper
+## Upgrades
 
-Gh0st gives no app root, and every app runs in a sandbox. If
-the app needs raw sockets, monitor mode, a USB reset or similar, split it:
+apt installs a new version over the old one. The user's settings and
+data in their home stay: the new version must read them.
 
-- **The app** runs as the user, draws, reads keys, and asks the helper.
-- **The helper** is a small system service. It does only the privileged
-  job, with only the capabilities that job needs, and listens on a Unix
-  socket.
+- Put a version number in each file you keep, and read every older
+  version. Move old data to the new form on first start, then write it
+  with the new number. Never delete what you can't read: leave it, and
+  start fresh beside it.
+- Keep the package name, the `.desktop` file's name and the paths in
+  home across versions. Renaming any of them loses the user's settings
+  or their grants on Gh0st OS.
+- A conffile in `/etc` that you rename stays behind under the old name.
+  Remove it in `postinst` only when it is unchanged
+  (`dpkg-maintscript-helper rm_conffile`).
+- Test it: install the last version, use it, install the new one.
 
-Rules for the helper:
+## Need a privilege, or a service?
 
-- It is not root unless it must be. Use `DynamicUser=yes` and
-  `AmbientCapabilities=` with only what you need.
-- Start it by socket activation, so nothing runs until the app asks.
-- Its socket is open to a group. Every app the user runs keeps the user's
-  groups, so **any app can reach your socket.** Check every request. Offer
-  a few fixed commands, never "run this".
-- No network access for the helper unless the job needs it.
-
-`/usr/lib/systemd/system/myapp-helper.socket`:
-
-```ini
-[Unit]
-Description=myapp helper socket
-
-[Socket]
-ListenSequentialPacket=/run/myapp/helper.sock
-SocketUser=root
-SocketGroup=myapp
-SocketMode=0660
-DirectoryMode=0755
-
-[Install]
-WantedBy=sockets.target
-```
-
-`/usr/lib/systemd/system/myapp-helper.service`:
-
-```ini
-[Unit]
-Description=myapp helper
-Requires=myapp-helper.socket
-
-[Service]
-Type=simple
-DynamicUser=yes
-ExecStart=/usr/bin/python3 -I /usr/lib/myapp/helper.py
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictNamespaces=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-MemoryDenyWriteExecute=yes
-RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_PACKET
-IPAddressDeny=any
-```
-
-`postinst`:
-
-```sh
-#!/bin/sh
-set -e
-getent group myapp >/dev/null || addgroup --system myapp
-for user in $(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1}'); do
-    usermod -aG myapp "$user" || true
-done
-if [ -d /run/systemd/system ]; then
-    systemctl daemon-reload || true
-    systemctl enable --now myapp-helper.socket || true
-fi
-exit 0
-```
-
-`prerm`:
-
-```sh
-#!/bin/sh
-set -e
-if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now myapp-helper.socket myapp-helper.service || true
-fi
-exit 0
-```
-
-## A service that runs all the time
-
-A system service you install runs outside the sandbox and is never
-paused. It costs RAM and battery all day on a 512 MB device. Prefer
-socket activation, or start work only while your app is open. If the app
-must work behind other apps, use `X-Gh0st-Background=true` and the shell
-link instead (`link.md`).
+`services.md` has the helper pattern: a small service started by its
+socket, with no root and only the capabilities its job needs, that exits
+when idle. It has the units, the helper and the install scripts to copy.
 
 ## Getting into M5's Store
 
@@ -217,10 +149,14 @@ are the source for what follows.
      source repo's `app-builder.json`, or makes one from the deb.
 3. **M5's checks run.** The deb must unpack and have a `.desktop` file.
    No setuid files, and no systemd service that runs as root (give it
-   `User=` or `DynamicUser=yes`). Files in a shared folder must start
-   with the package name: `usr/share/APPLaunch/bin/myapp`,
-   `usr/share/doc/myapp/`. Nothing goes in `usr/local`. The version must
-   be higher than the one listed.
+   `User=` or `DynamicUser=yes`). A name in `/usr/bin`, `/etc`, the unit
+   folders, or a folder in `/usr/share`, `/usr/lib`, `/opt` or
+   `/var/lib` must start with the package name (case, `-`, `_` and `.`
+   ignored): `usr/bin/myapp-cli`, `usr/share/myapp/`. Nothing goes in
+   `usr/local`. The version must be higher than the one listed.
+   M5 doesn't check names in `/usr/share/APPLaunch` or
+   `/usr/share/doc`, but other apps share those folders too: name your
+   files there after the package as well.
 4. **A person merges the first release.** Post a short video of the app
    running on a real device in the pull request. Later versions merge by
    themselves once the checks pass.
@@ -240,8 +176,9 @@ are the source for what follows.
   between, and nothing signs the list: HTTPS keeps it whole on the way.
 - **The `.deb` must match its entry**: SHA-256, size, package name and
   version. `Architecture` must be `arm64` or `all`.
-- **One `.desktop` file.** Gh0st's Store finds it in the deb's file list
-  to tell which app the package is. Keep its name across versions.
+- **One `.desktop` file.** Gh0st's Store finds it in the installed
+  package's file list to tell which app the package is. Keep its name
+  across versions.
 - **apt installs it.** Before the install the Store simulates it. It
   fails, with nothing changed, if a dependency is missing or if apt would
   remove another package.
@@ -256,7 +193,8 @@ Two lists, read by different programs:
 - **M5's seven words** (`store.permissions`) are the listing's. Gh0st's
   Store shows them on the app's page, and acts on none of them.
 - **`X-Gh0st-Permissions`** in the `.desktop` file is what Gh0st's sandbox
-  acts on: `network`, `camera`, `mic`, `keyboard`, `;` between them.
+  acts on: `network`, `camera`, `mic`, `keyboard`, `nettools`, `;`
+  between them.
 
 | M5's word | On Gh0st OS |
 |---|---|
@@ -264,9 +202,10 @@ Two lists, read by different programs:
 | `camera` | `camera`: on unless the user turns it off |
 | `microphone` | `mic`: on unless the user turns it off |
 | `imu`, `additional_hardware` | Nothing to ask: the sandbox keeps the user's devices and groups |
-| `background_service` | A system service runs outside the sandbox (above, A service that runs all the time). For the app itself to run behind others: `X-Gh0st-Background=true` |
+| `background_service` | A system service runs outside the sandbox, all day (`services.md`). For the app itself to run behind others: `X-Gh0st-Background=true` |
 | `external_display` | `X-Gh0st-Screen=any` lays the app out on a TV's window |
 | (none) | `keyboard`: every input device, mice and gamepads too. Gh0st asks the user first |
+| (none) | `nettools`: Kali's network tools with the two network caps, through the SDK's `net_tool`. Off until the user grants it, with the password |
 
 Say the same thing in both: tick `network` for M5 and write `network` for
 Gh0st.

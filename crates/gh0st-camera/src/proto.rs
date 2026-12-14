@@ -148,6 +148,8 @@ pub enum Fault {
     NoMemory,
     /// The sensor is open in another program.
     Busy,
+    /// This camera has one stream, so it can't record.
+    NoRecord,
     /// Writing a file failed.
     Io(String),
     Other(String),
@@ -400,6 +402,7 @@ impl Event {
                 Fault::NoCamera => put(&[&"error", &"nocamera"]),
                 Fault::NoMemory => put(&[&"error", &"nomem"]),
                 Fault::Busy => put(&[&"error", &"busy"]),
+                Fault::NoRecord => put(&[&"error", &"norec"]),
                 Fault::Io(t) => put(&[&"error", &"io", t]),
                 Fault::Other(t) => put(&[&"error", &"other", t]),
             },
@@ -483,6 +486,7 @@ impl Event {
                 "nocamera" => Fault::NoCamera,
                 "nomem" => Fault::NoMemory,
                 "busy" => Fault::Busy,
+                "norec" => Fault::NoRecord,
                 "io" => Fault::Io(s(2).unwrap_or("").into()),
                 _ => Fault::Other(s(2).unwrap_or("").into()),
             }),
@@ -629,6 +633,7 @@ mod tests {
                 h: 30,
             },
             Event::Error(Fault::NoCamera),
+            Event::Error(Fault::NoRecord),
             Event::Error(Fault::Io("EROFS".into())),
         ];
         for e in all {
