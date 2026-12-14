@@ -3,6 +3,8 @@
 //! Every key outside typing is a command, so the app menu, Help
 //! and the hint bar come from one list.
 
+use crate::bank::{self, Bank, Saved};
+use crate::bankpage::BankPage;
 use crate::keys;
 use crate::panel::Panel;
 use crate::prefs::{self, Prefs, key};
@@ -154,6 +156,8 @@ mod cmd {
     pub const SEL_ENDS: u32 = 56;
     pub const MARK: u32 = 57;
     pub const LINES: u32 = 58;
+    pub const SAVE: u32 = 59;
+    pub const BANK: u32 = 60;
 }
 
 /// Names of the modes in Help.
@@ -256,6 +260,8 @@ pub struct Term {
     /// holds still.
     frozen: Option<Watch>,
     scratch: RefCell<(Vec<Cell>, Clusters)>,
+    /// What the copy bank's page picked, pasted when it closes.
+    picked: std::rc::Rc<RefCell<Option<String>>>,
     /// The pointer's button is down on the text.
     press: Option<Press>,
 }
@@ -319,6 +325,7 @@ impl Term {
             told_keys: false,
             frozen: None,
             scratch: RefCell::new((Vec::new(), Clusters::default())),
+            picked: std::rc::Rc::default(),
             press: None,
         }
     }
@@ -785,6 +792,13 @@ impl Term {
                 cx.settings().set_bool(key::BAR, self.bar);
             }
             cmd::SETTINGS => cx.push(Prefs::new()),
+            cmd::BANK => {
+                self.mode = Mode::Typing;
+                cx.push(BankPage::new(
+                    Bank::open(bank::default_path()),
+                    self.picked.clone(),
+                ));
+            }
             cmd::SEND_ESC => {
                 self.mode = Mode::Typing;
                 self.hit = None;
@@ -841,7 +855,8 @@ impl Term {
                     anchor.get_or_insert(*head);
                 }
             }
-            cmd::YANK => self.yank(cx),
+            cmd::YANK => self.yank(cx, false),
+            cmd::SAVE => self.yank(cx, true),
             _ => {}
         }
         cx.redraw();
@@ -1233,8 +1248,9 @@ impl Term {
         cx.redraw();
     }
 
-    /// Copies the selection and goes back to typing.
-    fn yank(&mut self, cx: &mut Cx) {
+    /// Copies the selection, saves it to the copy bank too if `save`, and
+    /// goes back to typing.
+    fn yank(&mut self, cx: &mut Cx, save: bool) {
         let Mode::Select {
             anchor,
             head,
@@ -1259,7 +1275,15 @@ impl Term {
         );
         let copied = cx.copy(text.as_bytes());
         self.leave_view(cx);
-        if !copied {
+        if save {
+            let said = match Bank::open(bank::default_path()).add(&text) {
+                Saved::New => "Saved to the copy bank",
+                Saved::Again => "Already in the copy bank",
+                Saved::TooLarge => "Too big for the copy bank: 64 KB at most",
+                Saved::Failed => "Couldn't save to the copy bank",
+            };
+            cx.toast(said);
+        } else if !copied {
             cx.toast("Couldn't copy that");
         } else {
             let (n, what) = match lines {
@@ -1279,6 +1303,10 @@ impl Term {
             cx.toast("Nothing copied");
             return;
         };
+        self.paste_bytes(&bytes, cx);
+    }
+
+    fn paste_bytes(&mut self, bytes: &[u8], cx: &mut Cx) {
         let mut end = bytes.len().min(PASTE_MAX);
         // Cut where a character starts.
         while end < bytes.len() && end > 0 && bytes[end] & 0xc0 == 0x80 {
@@ -1662,9 +1690,14 @@ impl Page for Term {
         }
     }
 
-    /// Back from the settings page: take what changed.
+    /// Back from the settings page: take what changed. Back from the copy
+    /// bank: paste what was picked.
     fn uncovered(&mut self, cx: &mut Cx) {
         self.load(cx);
+        let picked = self.picked.borrow_mut().take();
+        if let Some(text) = picked {
+            self.paste_bytes(text.as_bytes(), cx);
+        }
         let budget = self.history / self.tabs.len().max(1);
         for tab in &mut self.tabs {
             tab.vt.t.history.set_max(budget);
@@ -1830,6 +1863,9 @@ impl Page for Term {
             .keys_only()));
         // Another app may have copied: Paste is always there.
         c.add(on(Command::action(cmd::PASTE, "Paste").keys("p")));
+        c.add(on(Command::action(cmd::BANK, "Copy bank")
+            .keys("y")
+            .opens()));
         c.group("Tabs");
         c.add(on(Command::action(cmd::NEW_TAB, "New tab").keys("o")));
         if self.tabs.len() > 1 {
@@ -1907,6 +1943,9 @@ impl Page for Term {
         c.add(s(Command::action(cmd::YANK, "Copy")
             .keys("Enter")
             .hint("copy")));
+        c.add(s(
+            Command::action(cmd::SAVE, "Copy and save to the bank").keys("s")
+        ));
         // Esc backs out everywhere: its hint would push copy off the bar.
         c.add(s(Command::action(cmd::CANCEL, "Cancel").keys("Esc")));
     }
