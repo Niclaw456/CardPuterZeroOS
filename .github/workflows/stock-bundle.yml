@@ -47,9 +47,14 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src debian:trixie bash -euxc '
             apt-get update -qq
-            apt-get install -y -qq --no-install-recommends curl gnupg ca-certificates
-            curl -fsSL https://archive.raspberrypi.com/debian/raspberrypi.gpg.key |
-              gpg --dearmor -o /usr/share/keyrings/rpi.gpg
+            apt-get install -y -qq --no-install-recommends curl ca-certificates
+            # The keyring package, as the device has it: the plain key file
+            # is SHA-1 signed, which trixie refuses.
+            pool=https://archive.raspberrypi.com/debian/pool/main/r/raspberrypi-archive-keyring
+            k=$(curl -fsSL "$pool/" | grep -o "raspberrypi-archive-keyring_[^\"]*_all.deb" | sort -uV | tail -1)
+            curl -fsSL -o /tmp/k.deb "$pool/$k"
+            dpkg-deb -x /tmp/k.deb /tmp/k
+            find /tmp/k -name "*.gpg" -o -name "*.pgp" | head -1 | xargs -I{} cp {} /usr/share/keyrings/rpi.gpg
             echo "deb [signed-by=/usr/share/keyrings/rpi.gpg] http://archive.raspberrypi.com/debian trixie main" \
               > /etc/apt/sources.list.d/rpi.list
             apt-get update -qq
