@@ -455,11 +455,11 @@ fn l_steps_the_look_round_and_keeps_it() {
     let (mut drv, _) = start(Source::Fake { camera: true }, "look");
     drv.keys("l\nl").pump(50);
     assert_eq!(saved_look(&drv).as_deref(), Some("neg"));
-    drv.keys("l\nl\nl\nl\nl\nl\nl").pump(50);
+    drv.keys(&["l"; 24].join("\n")).pump(50);
     assert_eq!(
         saved_look(&drv).as_deref(),
         Some("standard"),
-        "nine steps go round"
+        "twenty-six steps go round"
     );
     assert!(drv.lint().is_empty());
 }

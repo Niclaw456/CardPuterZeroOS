@@ -137,6 +137,194 @@ std::vector<Recipe> makeRecipes()
     r.highTint[2] = -0.02f;
     r.grain = 2;
     all.push_back(r);
+
+    // Film simulations in the spirit of Fujifilm's, by eye (CardCam's set):
+    // approximations, not Fujifilm's colour science.
+    r = Recipe{};
+    r.id = "provia";
+    r.sat = 1.12f;
+    r.contrast = 0.15f;
+    r.highlights = -0.05f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "velvia";
+    r.sat = 1.45f;
+    r.contrast = 0.32f;
+    r.shadows = -0.08f;
+    r.warm = 0.03f;
+    // Skies deeper, greens richer.
+    r.twist[6] = -0.04f;
+    r.twist[8] = 0.04f;
+    r.twist[3] = -0.04f;
+    r.twist[4] = 0.04f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "astia";
+    r.sat = 1.05f;
+    r.contrast = -0.05f;
+    r.shadows = 0.06f;
+    r.highlights = -0.08f;
+    r.warm = 0.05f;
+    r.highTint[0] = 0.01f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "chrome";
+    r.sat = 0.72f;
+    r.contrast = 0.3f;
+    r.shadows = -0.12f;
+    r.highlights = -0.05f;
+    r.warm = -0.02f;
+    // Blues lean cyan.
+    r.twist[6] = 0.05f;
+    r.twist[7] = 0.03f;
+    r.twist[8] = -0.08f;
+    r.lowTint[1] = 0.01f;
+    r.lowTint[2] = 0.015f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "proneghi";
+    r.sat = 0.95f;
+    r.contrast = 0.2f;
+    r.shadows = -0.03f;
+    r.warm = 0.03f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "classicneg";
+    r.sat = 0.8f;
+    r.contrast = 0.4f;
+    r.shadows = -0.06f;
+    r.highlights = -0.12f;
+    r.lift = 0.015f;
+    r.warm = 0.02f;
+    r.lowTint[1] = 0.025f;
+    r.lowTint[2] = 0.03f;
+    r.highTint[0] = 0.035f;
+    r.highTint[1] = 0.015f;
+    r.highTint[2] = -0.03f;
+    r.grain = 1;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "eterna";
+    r.sat = 0.65f;
+    r.contrast = -0.25f;
+    r.shadows = 0.12f;
+    r.highlights = -0.15f;
+    r.lift = 0.03f;
+    r.cap = 0.97f;
+    r.lowTint[1] = 0.01f;
+    r.lowTint[2] = 0.025f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "nostalgic";
+    r.sat = 0.9f;
+    r.contrast = 0.05f;
+    r.shadows = 0.08f;
+    r.highlights = -0.1f;
+    r.warm = 0.22f;
+    r.highTint[0] = 0.04f;
+    r.highTint[1] = 0.02f;
+    r.highTint[2] = -0.04f;
+    r.grain = 1;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "reala";
+    r.sat = 1.02f;
+    r.contrast = 0.12f;
+    r.shadows = -0.02f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "acros";
+    r.mono[0] = 0.3f;
+    r.mono[1] = 0.59f;
+    r.mono[2] = 0.11f;
+    r.contrast = 0.35f;
+    r.shadows = -0.08f;
+    r.highlights = 0.04f;
+    r.grain = 1;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "acrosred";
+    // Through a red filter: dark skies, bright skin.
+    r.mono[0] = 0.7f;
+    r.mono[1] = 0.25f;
+    r.mono[2] = 0.05f;
+    r.contrast = 0.4f;
+    r.shadows = -0.08f;
+    r.grain = 1;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "sepia";
+    r.mono[0] = 0.3f;
+    r.mono[1] = 0.59f;
+    r.mono[2] = 0.11f;
+    r.contrast = 0.1f;
+    r.lift = 0.03f;
+    r.lowTint[0] = 0.04f;
+    r.lowTint[1] = 0.01f;
+    r.lowTint[2] = -0.03f;
+    r.highTint[0] = 0.06f;
+    r.highTint[1] = 0.02f;
+    r.highTint[2] = -0.07f;
+    r.grain = 1;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "noir";
+    r.mono[0] = 0.3f;
+    r.mono[1] = 0.59f;
+    r.mono[2] = 0.11f;
+    r.contrast = 0.7f;
+    r.shadows = -0.2f;
+    r.highlights = 0.08f;
+    r.grain = 2;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "tealorange";
+    r.sat = 1.15f;
+    r.contrast = 0.2f;
+    r.lowTint[0] = -0.02f;
+    r.lowTint[1] = 0.02f;
+    r.lowTint[2] = 0.05f;
+    r.highTint[0] = 0.05f;
+    r.highTint[1] = 0.02f;
+    r.highTint[2] = -0.05f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "vintage";
+    r.sat = 0.75f;
+    r.contrast = -0.05f;
+    r.lift = 0.06f;
+    r.cap = 0.94f;
+    r.warm = 0.08f;
+    r.lowTint[1] = 0.03f;
+    r.highTint[0] = 0.03f;
+    r.highTint[2] = -0.03f;
+    r.grain = 1;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "warm";
+    r.warm = 0.3f;
+    r.sat = 1.05f;
+    all.push_back(r);
+
+    r = Recipe{};
+    r.id = "cool";
+    r.warm = -0.3f;
+    all.push_back(r);
     return all;
 }
 

@@ -252,6 +252,28 @@ every 1080p frame would cost more than the CPU has.
 | Mono | black and white through a yellow filter | strong |
 | Faded | lifted blacks, dull whites, magenta shadows | strong |
 
+In the spirit of Fujifilm's film simulations (CardCam's set): approximations
+by eye, not Fujifilm's colour science.
+
+| Look | Character | Grain |
+|---|---|---|
+| Provia | true colour with a bit of punch | |
+| Velvia | vivid: deep skies, rich greens | |
+| Astia | soft contrast, kind to skin | |
+| Classic Chrome | muted, hard shadows, cyan skies | |
+| Pro Neg Hi | natural skin with snap | |
+| Classic Neg | hard contrast, teal shadows, warm highlights | fine |
+| Eterna | cinema: flat, low colour, teal shadows | |
+| Nostalgic Neg | warm amber highlights, soft | fine |
+| Reala Ace | neutral, clean contrast | |
+| Acros | rich black and white | fine |
+| Acros + Red | black and white through a red filter: dark skies | fine |
+| Sepia | old brown print | fine |
+| Noir | very hard black and white | strong |
+| Teal & Orange | teal shadows, orange highlights | |
+| Vintage | faded print, green shadows | fine |
+| Warm, Cool | golden or cold | |
+
 - **One function.** `camd/look.cpp` makes each look a 3x3 colour matrix
   (white balance, saturation, a twist that bends some colours) and then a
   curve per channel (contrast, shadows, highlights, split tones, where

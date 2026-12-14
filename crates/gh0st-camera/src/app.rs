@@ -118,17 +118,36 @@ const TIMERS: [u8; 3] = [0, 3, 10];
 const MAX_SAVING: usize = 2;
 /// JPEG quality: Fine, Normal.
 const QUALITIES: [(u8, &str); 2] = [(95, "Fine"), (85, "Normal")];
-/// Film looks for photos: the helper's ids (camd/look.cpp) and their names.
-const LOOKS: [(&str, &str); 9] = [
-    ("standard", "Off"),
-    ("slide", "Slide"),
-    ("neg", "Neg"),
-    ("vivid", "Vivid"),
-    ("soft", "Soft"),
-    ("cine", "Cine"),
-    ("amber", "Amber"),
-    ("mono", "Mono"),
-    ("faded", "Faded"),
+/// Film looks for photos: the helper's ids (camd/look.cpp), the name on the
+/// rail (five letters fit) and the name in the menu. The second set is in
+/// the spirit of Fujifilm's film simulations (CardCam's).
+const LOOKS: [(&str, &str, &str); 26] = [
+    ("standard", "Off", "Off"),
+    ("slide", "Slide", "Slide"),
+    ("neg", "Neg", "Neg"),
+    ("vivid", "Vivid", "Vivid"),
+    ("soft", "Soft", "Soft"),
+    ("cine", "Cine", "Cine"),
+    ("amber", "Amber", "Amber"),
+    ("mono", "Mono", "Mono"),
+    ("faded", "Faded", "Faded"),
+    ("provia", "Prov.", "Provia"),
+    ("velvia", "Velv.", "Velvia"),
+    ("astia", "Astia", "Astia"),
+    ("chrome", "Chrom", "Classic Chrome"),
+    ("proneghi", "NegHi", "Pro Neg Hi"),
+    ("classicneg", "ClNeg", "Classic Neg"),
+    ("eterna", "Eter.", "Eterna"),
+    ("nostalgic", "Nost.", "Nostalgic Neg"),
+    ("reala", "Reala", "Reala Ace"),
+    ("acros", "Acros", "Acros"),
+    ("acrosred", "Acr.R", "Acros + Red"),
+    ("sepia", "Sepia", "Sepia"),
+    ("noir", "Noir", "Noir"),
+    ("tealorange", "T&O", "Teal & Orange"),
+    ("vintage", "Vint.", "Vintage"),
+    ("warm", "Warm", "Warm"),
+    ("cool", "Cool", "Cool"),
 ];
 
 /// A saved look's place in LOOKS: one we don't know is none.
@@ -1693,7 +1712,7 @@ impl Page for Camera {
         c.add(Command::choice(TIMER, "Timer", timer).keys("t"));
         c.add(Command::toggle(GRID, "Grid", self.grid).keys("g"));
         c.add(
-            Command::choice(LOOK, "Look", LOOKS[self.look].1)
+            Command::choice(LOOK, "Look", LOOKS[self.look].2)
                 .keys("l")
                 .enabled(!self.video),
         );
@@ -1767,6 +1786,8 @@ impl Page for Camera {
                     (self.look + n - 1) % n
                 };
                 self.send(Cmd::Set("look".into(), LOOKS[self.look].0.into()));
+                // The rail has five letters: the whole name, once.
+                cx.toast(LOOKS[self.look].2);
             }
             GRID => self.grid = !self.grid,
             QUALITY => {
@@ -1917,7 +1938,7 @@ mod tests {
     #[test]
     fn every_look_name_fits_the_rail() {
         let t = Theme::default();
-        for (id, name) in LOOKS {
+        for (id, name, _) in LOOKS {
             let w = t.f.small_bold.measure(name);
             assert!(w <= rail_w(&t.m), "{id}: {name} is {w} px");
         }
@@ -1926,7 +1947,7 @@ mod tests {
     #[test]
     fn every_look_is_one_the_helper_makes() {
         let helper = include_str!("../camd/look.cpp");
-        for (id, _) in LOOKS.iter().skip(1) {
+        for (id, _, _) in LOOKS.iter().skip(1) {
             assert!(helper.contains(&format!("r.id = \"{id}\";")), "{id}");
         }
         assert_eq!(helper.matches("r.id = ").count(), LOOKS.len() - 1);
