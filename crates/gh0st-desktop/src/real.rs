@@ -521,7 +521,10 @@ impl Real {
             return Ok(());
         }
         let pair = Pair::mirror().map_err(|e| format!("Can't show the device's screen: {e}"))?;
-        let s = self.scale;
+        // The App scale sizes the mirror too, as far as the TV has room.
+        let s = self
+            .app_scale
+            .map_or(self.scale, |a| a.clamp(1, self.scale));
         let window = self
             .client
             .as_mut()
@@ -1177,6 +1180,21 @@ impl Tv for Real {
         self.show_opening(&app.entry.name);
         self.flush();
         Ok(Shown::Window)
+    }
+
+    fn set_scale(&mut self, scale: Option<u32>) {
+        self.app_scale = scale;
+        // The mirror takes it at once: its window opens again at the size.
+        let open: Vec<SurfaceId> = self
+            .panels
+            .iter()
+            .filter(|p| p.pair.is_mirror())
+            .map(|p| p.window)
+            .collect();
+        for w in open {
+            self.end_panel(w);
+            let _ = self.open_mirror();
+        }
     }
 
     fn mirror(&mut self) -> Result<(), String> {

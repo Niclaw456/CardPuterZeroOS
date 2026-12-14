@@ -329,4 +329,7 @@ app's pixel takes: `auto`, or 1 to 6. An app marked `X-Gh0st-Screen=any`
 gets a panel of its window's room divided by it (`gh0st_ui::screen::fit`),
 1x to 6x: at 720p, Auto is 4x, about the panel's size, and 2x gives 640x344 with
 twice the rows. Any other app keeps 320x170. The size is fixed when the
-window opens: a device app has no link to hear a resize on.
+window opens: a device app has no link to hear a resize on. The panel's mirror (no
+`gh0st-vfb`) takes the App scale too, up to what fits the TV, and its
+window opens again at once when it changes; Auto is the largest that
+fits.

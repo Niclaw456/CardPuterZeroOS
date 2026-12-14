@@ -545,9 +545,8 @@ impl Page for App {
                 };
                 self.scale = SCALES[next].0.into();
                 cx.settings().set_str(SCALE_KEY, &self.scale);
-                if self.tv.phase() == Phase::On {
-                    cx.toast("At the next start");
-                }
+                self.tv
+                    .set_scale(gh0st_ui::screen::parse_scale(Some(&self.scale)));
             }
             _ => {}
         }

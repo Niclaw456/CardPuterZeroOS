@@ -57,6 +57,8 @@ pub trait Tv {
     /// The device's panel in a window, where there are no virtual panels:
     /// the shell's start for a screen on HDMI.
     fn mirror(&mut self) -> Result<(), String>;
+    /// The App scale changed: `None` is auto. The mirror takes it at once.
+    fn set_scale(&mut self, scale: Option<u32>);
     /// A device app's window has the keyboard: keys go to it as they are.
     fn panel_focused(&self) -> bool;
     fn panel_key(&mut self, code: u16, down: bool);

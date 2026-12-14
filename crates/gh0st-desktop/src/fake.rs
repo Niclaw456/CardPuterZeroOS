@@ -149,6 +149,10 @@ impl Tv for Fake {
         Ok(crate::tv::Shown::Window)
     }
 
+    fn set_scale(&mut self, scale: Option<u32>) {
+        self.note(format!("scale {scale:?}"));
+    }
+
     fn mirror(&mut self) -> Result<(), String> {
         self.note("mirror".to_string());
         Ok(())
