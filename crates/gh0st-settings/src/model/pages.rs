@@ -829,7 +829,8 @@ pub fn build(id: &PageId, s: &State) -> Page {
                     ]
                     .into_iter()
                     .chain(isolation_rows(&a))
-                    .chain((!a.ours && a.exempt.is_none()).then(|| {
+                    // Taken out of the sandbox or not, a stock app can go.
+                    .chain((!a.ours).then(|| {
                         Item::new(
                             "trash-2",
                             "Uninstall",
@@ -2773,17 +2774,20 @@ mod tests {
         s.apps[0].ours = false;
         s.apps[0].input_methods = false;
         s.apps[0].isolation.sandbox = false;
-        // Taken out by the user: the switch puts it back.
+        // Taken out by the user: the switch puts it back, and Uninstall
+        // stays under it.
         s.apps[0].exempt = Some(Exempt::User);
         let p = build(&id, &s);
-        let last = p.item(p.len() - 1).unwrap();
+        assert_eq!(p.item(p.len() - 1).unwrap().label, "Uninstall");
+        let last = p.item(p.len() - 2).unwrap();
         assert_eq!(last.value, Value::Toggle(false));
         assert_eq!(
             last.act,
             Act::Set(Setting::AppIsolate("zsynth.desktop".into()))
         );
-        // Built in: no switch, only why.
+        // Built in: no switch, only why. Built in is ours: no Uninstall.
         s.apps[0].exempt = Some(Exempt::BuiltIn);
+        s.apps[0].ours = true;
         let p = build(&id, &s);
         let last = p.item(p.len() - 1).unwrap();
         assert_eq!(last.value, Value::Text("Built in".into()));
