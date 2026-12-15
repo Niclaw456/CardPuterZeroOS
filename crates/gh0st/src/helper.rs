@@ -152,6 +152,8 @@ pub enum Verb {
     OsUpdate,
     /// An app's unit started at boot or not: user scope, its file, on.
     Boot(bool, String, bool),
+    /// A system unit the user turned off at boot, started for its app.
+    BootStart(String),
     GpuMem(u32),
     Regdom(String),
     Cpu(CpuMode),
@@ -279,6 +281,9 @@ impl Verb {
             | Verb::UsbPower(_)
             // Power out to what the user plugged in, on their own device.
             | Verb::Port(..)
+            // Only a unit on the list the password wrote, so only what the
+            // user had running before.
+            | Verb::BootStart(_)
             // A keyboard that needs a cable and the side switch, typing
             // only what the app that holds it sends.
             | Verb::UsbHid
@@ -369,6 +374,7 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["boot", scope @ ("system" | "user"), u, o] if startup::valid_name(u) => {
             Verb::Boot(*scope == "user", u.to_string(), on(o)?)
         }
+        ["boot-start", u] if startup::valid_name(u) => Verb::BootStart(u.to_string()),
         ["gpu-mem", n] => Verb::GpuMem(*sysconf::GPU_MEMS.iter().find(|m| m.to_string() == *n)?),
         ["regdom", cc] if cc.len() == 2 && cc.bytes().all(|b| b.is_ascii_uppercase()) => {
             Verb::Regdom(cc.to_string())
@@ -774,9 +780,9 @@ fn boot(user: bool, unit: &str, on: bool) -> Result<(), String> {
         &store::dpkg_info(),
         caller_home().as_deref(),
     );
-    if !apps.iter().any(|u| u.file == unit && u.user == user) {
+    let Some(app) = apps.iter().find(|u| u.file == unit && u.user == user) else {
         return Err(format!("{unit} isn't an app's"));
-    }
+    };
     let verb = if on { "enable" } else { "disable" };
     let mut c = Command::new("systemctl");
     if user {
@@ -789,6 +795,10 @@ fn boot(user: bool, unit: &str, on: bool) -> Result<(), String> {
     if !ok {
         return Err(format!("systemctl {verb} {unit} failed"));
     }
+    // The shell starts what is on it when its app opens.
+    let list = std::fs::read_to_string(startup::OFF_LIST).unwrap_or_default();
+    let list = startup::set_off(&list, unit, user, (!on).then_some(app.desktop.as_str()));
+    write_conf(startup::OFF_LIST, &list)?;
     if !user {
         run(&[
             "systemctl",
@@ -1341,6 +1351,16 @@ fn act(v: Verb) -> Result<(), String> {
         Verb::Tailscale(on) => crate::remote::tailscale(on, caller_name().as_deref()),
         Verb::OsUpdate => crate::osupdate::update(),
         Verb::Boot(user, unit, on) => boot(user, &unit, on),
+        Verb::BootStart(unit) => {
+            let list = std::fs::read_to_string(startup::OFF_LIST).unwrap_or_default();
+            if !startup::parse_off(&list)
+                .iter()
+                .any(|o| o.unit == unit && !o.user)
+            {
+                return Err(format!("{unit} isn't off at boot"));
+            }
+            run(&["systemctl", "--no-block", "start", &unit])
+        }
         Verb::GpuMem(mb) => write_boot(&sysconf::boot_dir().join(sysconf::CONFIG), |t| {
             sysconf::set_gpu_mem(t, mb)
         }),
@@ -1602,7 +1622,8 @@ pub fn main(args: &[String]) -> i32 {
              store-refresh | store-install [--mirror auto|github|china] PKG... | \
              store-remove PKG | store-upgrade [--mirror auto|github|china] | \
              user-create NAME | setup-finish | files-worker | deb-install [--update] PATH | \
-             drive mount NAME | drive eject DISK | drive tidy"
+             drive mount NAME | drive eject DISK | drive tidy | \
+             boot system|user UNIT on|off | boot-start UNIT"
         );
         return 2;
     };
@@ -1904,6 +1925,11 @@ mod tests {
             Some(Verb::Boot(true, "saver.timer".into(), true))
         );
         assert!(Verb::Boot(false, "x.service".into(), true).gated());
+        assert_eq!(
+            parse(&args("boot-start blacklight.service")),
+            Some(Verb::BootStart("blacklight.service".into()))
+        );
+        assert!(!Verb::BootStart("x.service".into()).gated());
         for bad in [
             "boot root x.service on",
             "boot system x@y.service on",

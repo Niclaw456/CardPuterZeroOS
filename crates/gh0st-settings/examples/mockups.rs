@@ -298,6 +298,7 @@ fn sample_state() -> State {
         .map(|(app, file, on)| gh0st_core::startup::Unit {
             file: file.into(),
             app: app.into(),
+            desktop: String::new(),
             package: file.split('.').next().unwrap_or(file).into(),
             on,
             user: false,

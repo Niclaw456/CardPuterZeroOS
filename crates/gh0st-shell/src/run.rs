@@ -45,6 +45,7 @@ use gh0st_core::rt;
 use gh0st_core::sandbox::{self, Cgroups};
 use gh0st_core::script::{Script, Step};
 use gh0st_core::sound::Sound;
+use gh0st_core::startup;
 use gh0st_core::status::{self, Net, Watch};
 use gh0st_core::usage::{self, Sampler};
 use gh0st_ui::display::{Display, Frames};
@@ -245,6 +246,8 @@ enum JobKind {
     Power(bool),
     /// `gh0st-helper drive mount NAME`.
     DriveMount(String),
+    /// An app's service, off at boot, started as its app opens.
+    BootStart,
     DriveTidy,
 }
 
@@ -1058,6 +1061,7 @@ impl Shell {
                 self.drives.mounted(&name, part.as_ref(), out.as_deref());
                 self.scan_drives();
             }
+            JobKind::BootStart => {}
             JobKind::DriveTidy => {
                 self.drives.tidied();
                 self.scan_drives();
@@ -6060,6 +6064,39 @@ impl Shell {
 
     /// Starts `app` in front. The shell lets go of the panel and keyboard
     /// until the app is paused or gone.
+    /// What the user turned off at boot for this app starts now, beside it.
+    /// It runs on until the next boot.
+    fn start_services(&mut self, app: &App) {
+        if self.sim {
+            return;
+        }
+        let Ok(list) = std::fs::read_to_string(startup::OFF_LIST) else {
+            return;
+        };
+        for o in startup::parse_off(&list) {
+            if o.desktop != app.file {
+                continue;
+            }
+            let argv = if o.user {
+                vec![
+                    "systemctl",
+                    "--user",
+                    "--no-block",
+                    "start",
+                    o.unit.as_str(),
+                ]
+            } else {
+                vec![
+                    "pkexec",
+                    "/usr/libexec/gh0st-helper",
+                    "boot-start",
+                    o.unit.as_str(),
+                ]
+            };
+            self.start_job(JobKind::BootStart, &argv);
+        }
+    }
+
     fn launch(&mut self, app: &App, files: &[PathBuf]) {
         // Built on an SDK newer than this shell: it would expect a link
         // this shell can't speak.
@@ -6077,6 +6114,7 @@ impl Shell {
         self.power = None;
         self.esc_hold.cancel();
         self.tab_down = None;
+        self.start_services(app);
         let argv = child::argv(app, &self.terminal, files);
         let stem = app.id().to_string();
         // Read now, not from the copy the shell keeps: a grant changed by

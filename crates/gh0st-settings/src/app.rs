@@ -3117,6 +3117,7 @@ impl Page for Settings {
                     vec![
                         ("Service", u.file.clone()),
                         ("Package", u.package.clone()),
+                        ("When off", "Starts with its app".to_string()),
                         (
                             "Kind",
                             if u.user {

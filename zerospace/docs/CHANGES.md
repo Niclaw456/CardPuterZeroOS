@@ -24,6 +24,9 @@ can come from.
 - `crates/gh0st-settings`: `PageId::Startup`, `Setting::Boot`, its icon,
   `State.boot`, the System row and page, `scan_boot`, the toggle, the
   helper's result, the details panel, a test and a mockup.
+- `crates/gh0st-shell/src/run.rs`: `start_services` before a launch, its
+  `JobKind::BootStart`, and the `startup` import. The helper's `boot-start`
+  verb starts only what `/var/lib/gh0st/boot-off` lists.
 
 ## The front page
 

@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 const APPS_DIR: &str = "usr/share/APPLaunch/applications/";
 const SYSTEM_DIRS: [&str; 2] = ["usr/lib/systemd/system/", "lib/systemd/system/"];
 const USER_DIRS: [&str; 2] = ["usr/lib/systemd/user/", "lib/systemd/user/"];
+/// What the user turned off at boot, one `<desktop> <scope> <unit>` a line.
+/// The helper writes it; the shell reads it to start them with their app.
+pub const OFF_LIST: &str = "/var/lib/gh0st/boot-off";
 /// Never offered, whatever package they come in.
 const KEEP: [&str; 1] = ["APPLaunch.service"];
 
@@ -23,6 +26,8 @@ pub struct Unit {
     pub user: bool,
     /// The app's name from its `.desktop` file.
     pub app: String,
+    /// That file's name, as the shell knows the app.
+    pub desktop: String,
     pub package: String,
     /// Linked into a target, so it starts at boot.
     pub on: bool,
@@ -33,6 +38,54 @@ impl Unit {
     pub fn scope(&self) -> &'static str {
         if self.user { "user" } else { "system" }
     }
+}
+
+/// One line of `OFF_LIST`: the app's `.desktop` file, user scope, unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Off {
+    pub desktop: String,
+    pub user: bool,
+    pub unit: String,
+}
+
+pub fn parse_off(text: &str) -> Vec<Off> {
+    text.lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let (desktop, scope, unit) = (w.next()?, w.next()?, w.next()?);
+            let user = match scope {
+                "user" => true,
+                "system" => false,
+                _ => return None,
+            };
+            (valid_name(unit) && crate::desktop::filename_valid(desktop)).then(|| Off {
+                desktop: desktop.into(),
+                user,
+                unit: unit.into(),
+            })
+        })
+        .collect()
+}
+
+/// `text` with `unit` taken out, and put back as off when `off` is given.
+pub fn set_off(text: &str, unit: &str, user: bool, off: Option<&str>) -> String {
+    let mut list: Vec<Off> = parse_off(text)
+        .into_iter()
+        .filter(|o| !(o.unit == unit && o.user == user))
+        .collect();
+    if let Some(desktop) = off {
+        list.push(Off {
+            desktop: desktop.into(),
+            user,
+            unit: unit.into(),
+        });
+    }
+    list.iter()
+        .map(|o| {
+            let scope = if o.user { "user" } else { "system" };
+            format!("{} {scope} {}\n", o.desktop, o.unit)
+        })
+        .collect()
 }
 
 /// A unit name the helper takes: a plain service or timer, no template.
@@ -86,6 +139,7 @@ fn units_of(root: &Path, package: &str, list: &str, home: Option<&Path>) -> Vec<
     else {
         return Vec::new();
     };
+    let desktop_file = desktop.rsplit('/').next().unwrap_or_default().to_string();
     let app = std::fs::read_to_string(root.join(&desktop))
         .ok()
         .and_then(|t| crate::desktop::parse(&t))
@@ -114,6 +168,7 @@ fn units_of(root: &Path, package: &str, list: &str, home: Option<&Path>) -> Vec<
             file: file.to_string(),
             user,
             app: app.clone(),
+            desktop: desktop_file.clone(),
             package: package.to_string(),
             on,
         });
@@ -258,6 +313,7 @@ mod tests {
                 file: "blacklight.service".into(),
                 user: false,
                 app: "BlackLight".into(),
+                desktop: "blacklight.desktop".into(),
                 package: "blacklight".into(),
                 on: true,
             }
@@ -279,6 +335,25 @@ mod tests {
         .unwrap();
         assert!(scan(&r, &info, Some(&home))[1].on);
         fs::remove_dir_all(&r).unwrap();
+    }
+
+    #[test]
+    fn the_off_list_keeps_one_line_a_unit() {
+        let t = set_off("", "blacklight.service", false, Some("blacklight.desktop"));
+        assert_eq!(t, "blacklight.desktop system blacklight.service\n");
+        let t = set_off(&t, "saver.service", true, Some("saver.desktop"));
+        let t = set_off(&t, "blacklight.service", false, Some("blacklight.desktop"));
+        assert_eq!(parse_off(&t).len(), 2);
+        let t = set_off(&t, "blacklight.service", false, None);
+        assert_eq!(
+            parse_off(&t),
+            vec![Off {
+                desktop: "saver.desktop".into(),
+                user: true,
+                unit: "saver.service".into()
+            }]
+        );
+        assert!(parse_off("x.desktop root a.service\nbad\n../x system a.service\n").is_empty());
     }
 
     #[test]
