@@ -40,6 +40,9 @@ including NOVA, and a choice of Inter or a pixel font everywhere.
 - **USB and ports:** power for the Grove port and the 14-pin header on or
   off, and the desktop starting by itself on HDMI.
 - **Esc hold:** close an app after 0.5 s to 3 s, not only 3 s.
+- **Start at boot:** System > Start at boot lists every Store app's
+  service, with a switch to keep it from starting. The OS's own services
+  are never on the list.
 
 🖥️ **A desktop on HDMI.** Plug in a TV or monitor and ZeroSpace's own
 desktop starts (sway, with a browser, files, editor, office apps, PDF

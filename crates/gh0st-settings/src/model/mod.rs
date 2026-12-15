@@ -67,6 +67,8 @@ pub enum PageId {
     DefaultFor(usize),
     /// Every interface's addresses, MAC and link, to read.
     NetInfo,
+    /// Store apps' services, and whether each starts at boot.
+    Startup,
 }
 
 /// A value a row changes in place: Enter flips a toggle, Z and C step the rest.
@@ -158,6 +160,8 @@ pub enum Setting {
     HotspotSecurity,
     /// DNS for every connection: Automatic, or the servers typed below.
     Dns,
+    /// An app's unit starts at boot, by unit file name.
+    Boot(String),
 }
 
 /// A value picked on its own page, each option with a note. The gated
@@ -561,6 +565,7 @@ pub fn icon(id: &PageId) -> &'static str {
         PageId::Country => "globe",
         PageId::Privacy => "shield",
         PageId::Updates => "download",
+        PageId::Startup => "play",
         PageId::Hotspot | PageId::HotspotQr => "radio-tower",
         PageId::Look => "palette",
         PageId::About => "info",

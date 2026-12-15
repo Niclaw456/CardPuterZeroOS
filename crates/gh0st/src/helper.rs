@@ -98,6 +98,7 @@ use gh0st_core::drives;
 use gh0st_core::hotspot::{self, Profile, Security};
 use gh0st_core::nettools;
 use gh0st_core::rfkill::{self, Radio};
+use gh0st_core::startup;
 use gh0st_core::store::{self, Job, Mirror, Request};
 use gh0st_core::sysconf::{self, CpuMode};
 use gh0st_core::unsandboxed;
@@ -149,6 +150,8 @@ pub enum Verb {
     Tailscale(bool),
     /// ZeroSpace's newest bundle from GitHub (`osupdate.rs`).
     OsUpdate,
+    /// An app's unit started at boot or not: user scope, its file, on.
+    Boot(bool, String, bool),
     GpuMem(u32),
     Regdom(String),
     Cpu(CpuMode),
@@ -235,6 +238,9 @@ impl Verb {
             | Verb::SshKeys(_)
             | Verb::Tailscale(_)
             | Verb::OsUpdate
+            // An app's service stops for everyone, and it may be one the
+            // user relies on.
+            | Verb::Boot(..)
             | Verb::GpuMem(_)
             | Verb::Regdom(_)
             | Verb::Cpu(_)
@@ -360,6 +366,9 @@ pub fn parse(args: &[String]) -> Option<Verb> {
         ["ssh-keys", s] => Verb::SshKeys(on(s)?),
         ["tailscale", s] => Verb::Tailscale(on(s)?),
         ["os-update"] => Verb::OsUpdate,
+        ["boot", scope @ ("system" | "user"), u, o] if startup::valid_name(u) => {
+            Verb::Boot(*scope == "user", u.to_string(), on(o)?)
+        }
         ["gpu-mem", n] => Verb::GpuMem(*sysconf::GPU_MEMS.iter().find(|m| m.to_string() == *n)?),
         ["regdom", cc] if cc.len() == 2 && cc.bytes().all(|b| b.is_ascii_uppercase()) => {
             Verb::Regdom(cc.to_string())
@@ -754,6 +763,41 @@ fn port(word: &str, on: bool) -> Result<(), String> {
         .filter_map(|(_, l)| sysconf::port_power(leds, l).map(|s| (*l, s)))
         .collect();
     write_conf(sysconf::PORT_RULE, &sysconf::port_rule(&states))
+}
+
+/// Links an app's unit into its target, or takes it out, and starts or
+/// stops a system one now. A user unit is linked for every user; Settings
+/// starts or stops it in the user's own manager after.
+fn boot(user: bool, unit: &str, on: bool) -> Result<(), String> {
+    let apps = startup::scan(
+        Path::new("/"),
+        &store::dpkg_info(),
+        caller_home().as_deref(),
+    );
+    if !apps.iter().any(|u| u.file == unit && u.user == user) {
+        return Err(format!("{unit} isn't an app's"));
+    }
+    let verb = if on { "enable" } else { "disable" };
+    let mut c = Command::new("systemctl");
+    if user {
+        c.arg("--global");
+    } else {
+        // As for SSH: no SysV sync and no reload, which cost seconds.
+        c.arg("--no-reload").env("SYSTEMCTL_SKIP_SYSV", "1");
+    }
+    let ok = c.args([verb, unit]).status().is_ok_and(|s| s.success());
+    if !ok {
+        return Err(format!("systemctl {verb} {unit} failed"));
+    }
+    if !user {
+        run(&[
+            "systemctl",
+            "--no-block",
+            if on { "start" } else { "stop" },
+            unit,
+        ])?;
+    }
+    Ok(())
 }
 
 /// A whole drop-in of ours, its directory made if missing.
@@ -1296,6 +1340,7 @@ fn act(v: Verb) -> Result<(), String> {
         Verb::SshKeys(on) => crate::remote::ssh_keys(on, caller_home().as_deref()),
         Verb::Tailscale(on) => crate::remote::tailscale(on, caller_name().as_deref()),
         Verb::OsUpdate => crate::osupdate::update(),
+        Verb::Boot(user, unit, on) => boot(user, &unit, on),
         Verb::GpuMem(mb) => write_boot(&sysconf::boot_dir().join(sysconf::CONFIG), |t| {
             sysconf::set_gpu_mem(t, mb)
         }),
@@ -1850,6 +1895,22 @@ mod tests {
             Some(Verb::UpdateChannel(true))
         );
         assert_eq!(parse(&args("apt-clean")), Some(Verb::AptClean));
+        assert_eq!(
+            parse(&args("boot system blacklight.service off")),
+            Some(Verb::Boot(false, "blacklight.service".into(), false))
+        );
+        assert_eq!(
+            parse(&args("boot user saver.timer on")),
+            Some(Verb::Boot(true, "saver.timer".into(), true))
+        );
+        assert!(Verb::Boot(false, "x.service".into(), true).gated());
+        for bad in [
+            "boot root x.service on",
+            "boot system x@y.service on",
+            "boot system x.socket off",
+        ] {
+            assert_eq!(parse(&args(bad)), None, "{bad}");
+        }
         assert_eq!(
             parse(&args("update-autoremove")),
             Some(Verb::UpdateAutoremove)

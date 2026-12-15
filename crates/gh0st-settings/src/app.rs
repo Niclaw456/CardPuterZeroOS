@@ -586,6 +586,9 @@ impl Settings {
         ) {
             self.query_advanced(cx);
         }
+        if matches!(id, PageId::System | PageId::Startup) {
+            self.scan_boot();
+        }
         if id == PageId::Country {
             self.search.start();
             self.state.country_query.clear();
@@ -918,6 +921,23 @@ impl Settings {
             Setting::DesktopAuto => {
                 cx.settings()
                     .set_bool(key::DESKTOP_AUTO, !self.state.desktop_auto);
+            }
+            Setting::Boot(file) => {
+                if let Some(u) = self.state.boot.iter().find(|u| &u.file == file) {
+                    let on = !u.on;
+                    let done = if on {
+                        format!("{} starts at boot", u.app)
+                    } else {
+                        format!("{} stays off at boot", u.app)
+                    };
+                    let scope = u.scope();
+                    let file = u.file.clone();
+                    self.helper(
+                        cx,
+                        &["boot", scope, &file, if on { "on" } else { "off" }],
+                        &done,
+                    );
+                }
             }
             _ => self.apply_system(s, d, cx),
         }
@@ -2022,6 +2042,16 @@ impl Settings {
         self.run(cx, NetJob::Outputs, &["sh", "-c", output::QUERY]);
     }
 
+    /// Store apps' services and whether each is linked to start at boot.
+    fn scan_boot(&mut self) {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        self.state.boot = gh0st_core::startup::scan(
+            Path::new("/"),
+            &gh0st_core::store::dpkg_info(),
+            home.as_deref(),
+        );
+    }
+
     /// Runs the root helper through pkexec.
     fn helper(&mut self, cx: &mut Cx, args: &[&str], done: &str) {
         self.helper_call(cx, HelperCall::new(args, done));
@@ -2656,6 +2686,24 @@ impl Settings {
                                     _ => {}
                                 }
                             }
+                            Some("boot") => {
+                                let on = call.args.get(3).map(String::as_str) == Some("on");
+                                let file = call.args.get(2).cloned().unwrap_or_default();
+                                // The helper links a user unit for everyone;
+                                // the user's own manager starts or stops it.
+                                if call.args.get(1).map(String::as_str) == Some("user") {
+                                    let argv: &[&str] = if on {
+                                        &["systemctl", "--user", "start", &file]
+                                    } else {
+                                        &["systemctl", "--user", "disable", "--now", &file]
+                                    };
+                                    self.run(cx, NetJob::Ignore, argv);
+                                }
+                                if let Some(u) = self.state.boot.iter_mut().find(|u| u.file == file)
+                                {
+                                    u.on = on;
+                                }
+                            }
                             Some("os-update") => {
                                 self.state.zs_version = std::fs::read_to_string(ZS_VERSION)
                                     .unwrap_or_default()
@@ -3061,6 +3109,26 @@ impl Page for Settings {
                     ("Name", s.hostname.clone()),
                 ]
             }
+            (PageId::Startup, Act::Set(Setting::Boot(f))) => s
+                .boot
+                .iter()
+                .find(|u| u.file == f)
+                .map(|u| {
+                    vec![
+                        ("Service", u.file.clone()),
+                        ("Package", u.package.clone()),
+                        (
+                            "Kind",
+                            if u.user {
+                                "User service"
+                            } else {
+                                "System service"
+                            }
+                            .to_string(),
+                        ),
+                    ]
+                })
+                .unwrap_or_default(),
             (PageId::Root, Act::Open(PageId::About)) => s
                 .about
                 .iter()

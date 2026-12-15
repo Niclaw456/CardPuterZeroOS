@@ -47,6 +47,7 @@ pub mod sandbox;
 pub mod script;
 pub mod search;
 pub mod sound;
+pub mod startup;
 pub mod status;
 pub mod store;
 pub mod sysconf;

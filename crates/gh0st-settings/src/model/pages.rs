@@ -435,6 +435,8 @@ pub struct State {
     pub keyring_ask: bool,
     /// A screen on HDMI starts the Desktop with the panel mirrored.
     pub desktop_auto: bool,
+    /// Store apps' services: System > Start at boot.
+    pub boot: Vec<gh0st_core::startup::Unit>,
     /// `gh0st.dark.wifi_off`: Wi-Fi goes off this long into the dark.
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
@@ -883,6 +885,7 @@ pub fn build(id: &PageId, s: &State) -> Page {
         ),
         PageId::System => ("System", Body::List(system(s)), vec![]),
         PageId::Usb => ("USB and ports", Body::List(usb(s)), vec![]),
+        PageId::Startup => ("Start at boot", Body::List(startup(s)), vec![]),
         PageId::TimeZone(region) => ("Time zone", Body::List(zones(s, region.as_deref())), vec![]),
         PageId::CountryZones => ("Time zone", Body::List(country_zones(s)), vec![]),
         PageId::Advanced => ("Advanced", Body::List(advanced(s)), vec![]),
@@ -1834,6 +1837,15 @@ fn system(s: &State) -> Vec<Item> {
             Act::Open(PageId::Updates),
         ),
         Item::new(
+            "play",
+            "Start at boot",
+            Value::TextChevron(match s.boot.iter().filter(|u| u.on).count() {
+                0 => String::new(),
+                n => format!("{n} on"),
+            }),
+            Act::Open(PageId::Startup),
+        ),
+        Item::new(
             "sliders-horizontal",
             "Advanced",
             Value::TextChevron(if s.restart_needed() {
@@ -1847,6 +1859,37 @@ fn system(s: &State) -> Vec<Item> {
         // from here would only halt with the power still on.
         Item::new("power", "Restart", Value::None, Act::Run(Command::Restart)),
     ]
+}
+
+/// One row per app service. An app with two says which is which.
+fn startup(s: &State) -> Vec<Item> {
+    if s.boot.is_empty() {
+        return vec![Item::new(
+            "info",
+            "No app starts at boot",
+            Value::None,
+            Act::None,
+        )];
+    }
+    s.boot
+        .iter()
+        .map(|u| {
+            let twin = s.boot.iter().filter(|o| o.app == u.app).count() > 1;
+            let label = if twin {
+                let stem = u.file.rsplit_once('.').map_or(u.file.as_str(), |p| p.0);
+                format!("{} ({stem})", u.app)
+            } else {
+                u.app.clone()
+            };
+            Item {
+                icon: Some("play"),
+                label,
+                value: Value::Toggle(u.on),
+                act: Act::Set(Setting::Boot(u.file.clone())),
+                danger: false,
+            }
+        })
+        .collect()
 }
 
 fn usb(s: &State) -> Vec<Item> {
@@ -2956,6 +2999,38 @@ mod tests {
             };
             assert_eq!(ink(w, &row), ink(2 * w, &row), "{label} is cut");
         }
+    }
+
+    #[test]
+    fn start_at_boot_lists_app_services() {
+        use gh0st_core::startup::Unit;
+        let mut s = state();
+        let p = build(&PageId::Startup, &s);
+        assert_eq!(p.item(0).unwrap().act, Act::None);
+        let u = |app: &str, file: &str, on| Unit {
+            file: file.into(),
+            app: app.into(),
+            on,
+            ..Unit::default()
+        };
+        s.boot = vec![
+            u("BlackLight", "blacklight.service", true),
+            u("Saver", "saver.service", false),
+            u("Saver", "saver-idle.timer", true),
+        ];
+        let p = build(&PageId::Startup, &s);
+        assert_eq!(p.item(0).unwrap().label, "BlackLight");
+        assert_eq!(p.item(0).unwrap().value, Value::Toggle(true));
+        assert_eq!(
+            p.item(0).unwrap().act,
+            Act::Set(Setting::Boot("blacklight.service".into()))
+        );
+        assert_eq!(p.item(2).unwrap().label, "Saver (saver-idle)");
+        let sys = build(&PageId::System, &s);
+        let row = (0..sys.len())
+            .find_map(|i| sys.item(i).filter(|it| it.label == "Start at boot"))
+            .unwrap();
+        assert_eq!(row.value, Value::TextChevron("2 on".into()));
     }
 
     #[test]

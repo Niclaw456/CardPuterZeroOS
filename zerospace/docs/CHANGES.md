@@ -15,6 +15,16 @@ can come from.
   tmpfiles line.
 - `scripts/deploy.sh`: copies and installs the unit like the Store's.
 
+## Start at boot
+
+- `crates/gh0st-core/src/startup.rs` (new) and its `pub mod` line in
+  `lib.rs`: the scan of app units.
+- `crates/gh0st/src/helper.rs`: the `boot` verb. Its variant, `gated` line,
+  `parse` arm, `act` arm, `fn boot`, the `startup` import and tests.
+- `crates/gh0st-settings`: `PageId::Startup`, `Setting::Boot`, its icon,
+  `State.boot`, the System row and page, `scan_boot`, the toggle, the
+  helper's result, the details panel, a test and a mockup.
+
 ## The front page
 
 - `README.md`: ZeroSpace's, in place of Gh0st OS's (which credits it).

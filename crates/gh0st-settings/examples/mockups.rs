@@ -289,6 +289,20 @@ fn sample_state() -> State {
         grove_5v: Some(true),
         ext_5v: Some(false),
         desktop_auto: true,
+        boot: [
+            ("BlackLight", "blacklight.service", true),
+            ("Battery Saver", "cz-battery-saver.service", true),
+            ("Updoit", "updoit.timer", false),
+        ]
+        .into_iter()
+        .map(|(app, file, on)| gh0st_core::startup::Unit {
+            file: file.into(),
+            app: app.into(),
+            package: file.split('.').next().unwrap_or(file).into(),
+            on,
+            user: false,
+        })
+        .collect(),
         drive_automount: true,
         country_zones: Vec::new(),
         now: "2026-11-21 14:32".into(),
@@ -641,6 +655,7 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                 ),
                 ("bluetooth", s(PageId::Bluetooth, 1)),
                 ("usb", s(PageId::Usb, 0)),
+                ("startup", s(PageId::Startup, 0)),
                 ("system", s(PageId::System, 4)),
                 ("advanced", s(PageId::Advanced, 0)),
                 ("gpu-memory", s(PageId::Choose(Choice::GpuMem), 4)),
