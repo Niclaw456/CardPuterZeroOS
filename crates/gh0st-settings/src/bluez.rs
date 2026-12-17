@@ -139,6 +139,8 @@ pub struct Bluez {
     /// BlueZ's unique name: only it may call the agent.
     bluez: Option<String>,
     adapter: Option<String>,
+    /// The adapter's own address.
+    address: String,
     powered: bool,
     discovering: bool,
     /// The adapter takes bonds: Settings made it so, and BlueZ has not
@@ -183,6 +185,7 @@ impl Bluez {
             pending: Pending::new(),
             bluez: None,
             adapter: None,
+            address: String::new(),
             powered: false,
             discovering: false,
             can_pair: false,
@@ -256,6 +259,11 @@ impl Bluez {
 
     pub fn powered(&self) -> bool {
         self.powered
+    }
+
+    /// The adapter's own address, empty until BlueZ names one.
+    pub fn address(&self) -> &str {
+        &self.address
     }
 
     /// A scan Settings started runs.
@@ -557,6 +565,7 @@ impl Bluez {
                 && self.adapter.is_none()
             {
                 self.adapter = Some(path.to_string());
+                self.address = prop_str(a, "Address").unwrap_or_default();
                 self.powered = flag(a, "Powered").unwrap_or(false);
                 self.discovering = flag(a, "Discovering").unwrap_or(false);
                 stuck = flag(a, "Pairable") == Some(true);
@@ -628,6 +637,7 @@ impl Bluez {
                     && self.adapter.is_none()
                 {
                     self.adapter = Some(path.to_string());
+                    self.address = prop_str(a, "Address").unwrap_or_default();
                     self.powered = flag(a, "Powered").unwrap_or(false);
                     out.push(Event::Changed);
                 }

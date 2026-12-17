@@ -2226,6 +2226,7 @@ impl Settings {
             return;
         };
         st.bt_on = b.powered();
+        st.bt_address = b.address().to_string();
         st.bt_scanning = b.scanning();
         st.bt_busy = b.busy().map(|(p, op)| {
             let word = match op {

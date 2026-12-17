@@ -28,6 +28,15 @@ can come from.
   `JobKind::BootStart`, and the `startup` import. The helper's `boot-start`
   verb starts only what `/var/lib/gh0st/boot-off` lists.
 
+## Bluetooth in Network details, whole short values
+
+- `crates/gh0st-settings/src/bluez.rs`: the adapter's `address` and its
+  getter. `app.rs` copies it to `State.bt_address`.
+- `crates/gh0st-settings/src/model/pages.rs`: `bt_info` under `net_info`,
+  `State.bt_address`, and a test. The mockups name the Xbox pad.
+- `crates/gh0st-ui/src/widgets.rs`: `row_body`'s `value_max` keeps a value
+  up to `SHORT_VALUE` (84 px) whole, so the label is cut instead.
+
 ## The front page
 
 - `README.md`: ZeroSpace's, in place of Gh0st OS's (which credits it).

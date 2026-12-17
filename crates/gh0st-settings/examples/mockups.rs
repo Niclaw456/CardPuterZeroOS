@@ -225,6 +225,7 @@ fn sample_state() -> State {
             clients: None,
         },
         bt_on: true,
+        bt_address: "D8:3A:DD:5E:41:07".into(),
         bt_scanning: false,
         bt_busy: Some((
             "/org/bluez/hci0/dev_F4_7B_09_22_10_01".into(),
@@ -234,8 +235,8 @@ fn sample_state() -> State {
             Device {
                 path: "/org/bluez/hci0/dev_41_42_A1_00_12_9F".into(),
                 mac: "41:42:A1:00:12:9F".into(),
-                name: "Buds Pro".into(),
-                icon: "audio-headset".into(),
+                name: "Xbox Wireless Controller".into(),
+                icon: "input-gaming".into(),
                 paired: true,
                 connected: true,
             },

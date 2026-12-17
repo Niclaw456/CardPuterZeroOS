@@ -408,6 +408,8 @@ pub struct State {
     pub ifaces: Vec<Iface>,
     pub hotspot: Hotspot,
     pub bt_on: bool,
+    /// This device's own Bluetooth address.
+    pub bt_address: String,
     pub bt_scanning: bool,
     /// The device a pair, connect or disconnect is working on, and the word
     /// its row shows meanwhile.
@@ -1413,7 +1415,39 @@ fn net_info(s: &State) -> Vec<Line> {
     if s.ifaces.is_empty() {
         out.push(line("Network", "Reading\u{2026}"));
     }
+    bt_info(s, &mut out);
     out
+}
+
+/// Bluetooth under the networks: this device, then each paired or
+/// connected device with its address.
+fn bt_info(s: &State, out: &mut Vec<Line>) {
+    let line = |k: &str, v: &str| Line::Readout(k.into(), v.into());
+    out.push(Line::Head("Bluetooth".into()));
+    out.push(line("State", if s.bt_on { "on" } else { "off" }));
+    if !s.bt_address.is_empty() {
+        out.push(line("Address", &s.bt_address));
+    }
+    let mut known: Vec<&Device> = s
+        .devices
+        .iter()
+        .filter(|d| d.paired || d.connected)
+        .collect();
+    // Connected first.
+    known.sort_by_key(|d| !d.connected);
+    for d in known {
+        out.push(Line::Head(d.label()));
+        let state = match (d.connected, d.paired) {
+            (true, _) => "connected",
+            (false, true) => "paired",
+            _ => "",
+        };
+        out.push(line("State", state));
+        out.push(line("Address", &d.mac));
+        if !d.icon.is_empty() {
+            out.push(line("Kind", super::bt::kind(&d.icon)));
+        }
+    }
 }
 
 fn conn(s: &State, name: &str) -> Vec<Item> {
@@ -2999,6 +3033,52 @@ mod tests {
             };
             assert_eq!(ink(w, &row), ink(2 * w, &row), "{label} is cut");
         }
+    }
+
+    #[test]
+    fn network_details_list_bluetooth_devices() {
+        let mut s = state();
+        s.bt_on = true;
+        s.bt_address = "D8:3A:DD:00:11:22".into();
+        let dev = |name: &str, mac: &str, paired, connected| Device {
+            path: format!("/dev_{mac}"),
+            mac: mac.into(),
+            name: name.into(),
+            icon: "input-gaming".into(),
+            paired,
+            connected,
+        };
+        s.devices = vec![
+            dev("Buds", "AA:AA:AA:AA:AA:01", true, false),
+            dev("Xbox Wireless Controller", "AA:AA:AA:AA:AA:02", true, true),
+            dev("Stranger", "AA:AA:AA:AA:AA:03", false, false),
+        ];
+        let lines = net_info(&s);
+        let text: Vec<String> = lines
+            .iter()
+            .map(|l| match l {
+                Line::Head(h) => format!("# {h}"),
+                Line::Readout(k, v) => format!("{k}={v}"),
+                Line::Wide(w) => w.clone(),
+            })
+            .collect();
+        let at = text.iter().position(|t| t == "# Bluetooth").unwrap();
+        assert_eq!(
+            &text[at..],
+            [
+                "# Bluetooth",
+                "State=on",
+                "Address=D8:3A:DD:00:11:22",
+                "# Xbox Wireless Controller",
+                "State=connected",
+                "Address=AA:AA:AA:AA:AA:02",
+                "Kind=Gamepad",
+                "# Buds",
+                "State=paired",
+                "Address=AA:AA:AA:AA:AA:01",
+                "Kind=Gamepad",
+            ]
+        );
     }
 
     #[test]

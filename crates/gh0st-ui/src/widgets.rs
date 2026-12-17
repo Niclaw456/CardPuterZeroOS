@@ -1642,6 +1642,9 @@ fn icon_tile(c: &mut Canvas, t: &Theme, r: Rect, name: &str, fill: Color, ink: C
 /// sits on a lit square of its tint, as a settings row's does.
 /// `sel`: whether the row is selected, and the marquee its label may
 /// slide in then.
+/// The widest value kept whole beside a long label, in pixels.
+const SHORT_VALUE: i32 = 84;
+
 fn row_body(
     c: &mut Canvas,
     t: &Theme,
@@ -1665,20 +1668,25 @@ fn row_body(
     let mut right = r.right() - 8;
     let muted = t.c.muted;
     // A value gives way to the label: the label keeps its width, and a
-    // value too long for the rest is cut, down to a floor.
+    // value too long for the rest is cut, down to a floor. A short value,
+    // a state like "Connected", is never cut: the label is, and it slides
+    // when the row is selected.
     let label_f = if selected { t.f.body_bold } else { t.f.body };
-    let value_max = |right: i32| (right - x - label_f.measure(row.label) - 12).max(48);
+    let value_max = |right: i32, v: &str| {
+        let floor = t.f.small.measure(v).clamp(48, SHORT_VALUE);
+        (right - x - label_f.measure(row.label) - 12).max(floor)
+    };
     match row.trailing {
         Trailing::None => {}
         Trailing::Chevron => {
             right = chevron(c, right, r, muted) - 4;
         }
         Trailing::Value(v) => {
-            right = value_right(c, t.f.small, right, r, v, muted, value_max(right)) - 8;
+            right = value_right(c, t.f.small, right, r, v, muted, value_max(right, v)) - 8;
         }
         Trailing::ValueChevron(v) => {
             right = chevron(c, right, r, muted) - 3;
-            right = value_right(c, t.f.small, right, r, v, muted, value_max(right)) - 8;
+            right = value_right(c, t.f.small, right, r, v, muted, value_max(right, v)) - 8;
         }
         Trailing::Toggle(on) => {
             right = toggle(c, t, right, r, on) - 8;
