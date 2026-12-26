@@ -237,8 +237,11 @@ impl Bar {
         if let Some((p, _)) = s.battery {
             w += STATUS_GAP + BATTERY_W + 2 + 4 + TEXT.measure(&format!("{p}%"));
         }
-        // The network, and Bluetooth on or off.
-        w += 2 * (STATUS_GAP + TV.icon);
+        // Bluetooth on or off, and the network unless Wi-Fi is off.
+        w += STATUS_GAP + TV.icon;
+        if s.net != Net::Off {
+            w += STATUS_GAP + TV.icon;
+        }
         if self.keys_on_tv.is_some() {
             w += STATUS_GAP + TV.icon;
         }
@@ -418,8 +421,10 @@ impl Bar {
         if let Some((p, charging)) = s.battery {
             x = battery(c, t, x - STATUS_GAP, r, p, charging);
         }
-        x -= STATUS_GAP + TV.icon;
         let iy = (r.h - TV.icon) / 2;
+        if s.net != Net::Off {
+            x -= STATUS_GAP + TV.icon;
+        }
         match s.net {
             Net::Wifi(level) => {
                 widgets::signal_bars(c, x + 2, iy + 2, 12, level, t.c.fg, t.c.border);
@@ -433,6 +438,7 @@ impl Bar {
             Net::None => {
                 icon::draw(c, "wifi-off", ICON, x, iy, t.c.muted);
             }
+            Net::Off => {}
         }
         x -= STATUS_GAP + TV.icon;
         let bt = if s.bluetooth { t.c.fg } else { t.c.border };
@@ -1348,6 +1354,25 @@ mod tests {
         assert!(tasks.iter().all(|r| r.w >= TV.task_min));
         let last = tasks.last().unwrap();
         assert!(last.right() < 1280 - b.status_w(), "clear of the status");
+    }
+
+    #[test]
+    fn wifi_off_leaves_no_icon_and_no_gap() {
+        let t = Theme::new(gh0st_ui::theme::PALETTES[0]);
+        // Where the status' ink starts, and the width kept for it.
+        let status = |net: Net| {
+            let mut b = bar(&[]);
+            b.status.net = net;
+            let mut c = Canvas::new(b.width, TV.bar_h);
+            c.clear(Rect::new(0, 0, b.width, TV.bar_h), t.c.bg);
+            b.draw_status(&mut c, &t);
+            let ink = (0..b.width).find(|&x| (0..TV.bar_h).any(|y| c.get(x, y) != t.c.bg));
+            (ink.unwrap(), b.status_w())
+        };
+        let (on, off) = (status(Net::None), status(Net::Off));
+        let slot = STATUS_GAP + TV.icon;
+        assert_eq!(off.0, on.0 + slot, "Bluetooth moves up to the battery");
+        assert_eq!(off.1, on.1 - slot, "windows get the room");
     }
 
     #[test]

@@ -37,8 +37,14 @@ including NOVA, and a choice of Inter or a pixel font everywhere.
   networks joined first, Bluetooth devices connected first.
 - **Apps:** uninstall, run in background, sandbox on or off per app,
   default apps for each kind of file.
-- **USB and ports:** power for the Grove port and the 14-pin header on or
-  off, and the desktop starting by itself on HDMI.
+- **ExtPort:** 5 V for the Grove port and the 14-pin header, kept after a
+  restart, and the Grove port as UART or I2C.
+- **USB and HDMI:** the desktop starting by itself on HDMI.
+- **Root access:** a Store app that runs `sudo` shows the command and asks
+  for your password once, until it closes. Settings > Apps > the app has
+  Ask once, Never or Always. Your own `sudo` in SSH and the Terminal still
+  asks for nothing; `zerospace-sudo-asks` makes it ask too (`off` undoes
+  it).
 - **Esc hold:** close an app after 0.5 s to 3 s, not only 3 s.
 - **Start at boot:** System > Start at boot lists every Store app's
   service, with a switch to keep it from starting. Off, it starts when

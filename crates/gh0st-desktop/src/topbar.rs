@@ -882,10 +882,7 @@ pub fn status(h24: bool) -> Status {
     Status {
         clock: gh0st_core::rt::clock_text(h24).0,
         battery,
-        net: gh0st_core::status::network(
-            std::path::Path::new("/sys/class/net"),
-            std::path::Path::new("/proc/net/wireless"),
-        ),
+        net: gh0st_core::status::network(),
         bluetooth: gh0st_core::status::bluetooth(),
     }
 }

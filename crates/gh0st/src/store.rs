@@ -256,18 +256,7 @@ fn refresh(st: &mut State, rep: &mut Reporter, mirror: Mirror) -> Result<(), Fai
 }
 
 fn refresh_into(st: &mut State, dir: &Path, tmp: &Path, mirror: Mirror) -> Result<(), Failure> {
-    let reg = fetch_registry(&store::registry_source(), &tmp.join("registry.json"), false)?;
-    // Only the China mirror's URLs come from it: without it, GitHub's serve.
-    let cn = match mirror {
-        Mirror::GitHub => None,
-        Mirror::Auto | Mirror::China => {
-            fetch_registry(&store::cn_registry_source(), &tmp.join("cn.json"), true)
-                .inspect_err(|(_, e)| eprintln!("gh0st store: China's list: {e}"))
-                .ok()
-        }
-    };
-    let l = registry::read(&reg, cn.as_deref()).map_err(|e| (Outcome::Failed, e))?;
-    drop((reg, cn));
+    let l = fetch_list(tmp, mirror)?;
     for (p, why) in &l.dropped {
         eprintln!("gh0st store: left out {p}: {why}");
     }
@@ -334,9 +323,45 @@ fn refresh_into(st: &mut State, dir: &Path, tmp: &Path, mirror: Mirror) -> Resul
     Ok(())
 }
 
+/// M5's list from the mirror's server, or from the other one when that
+/// fails. A user who chose GitHub stays there.
+fn fetch_list(tmp: &Path, mirror: Mirror) -> Result<registry::Listing, Failure> {
+    let china = mirror.china(&store::local_zone());
+    let cn = match mirror {
+        Mirror::GitHub => None,
+        Mirror::Auto | Mirror::China => {
+            fetch_registry(&store::cn_registry_source(), &tmp.join("cn.json"), !china)
+                .inspect_err(|(o, e)| eprintln!("gh0st store: China's list: {} {e}", o.word()))
+                .ok()
+        }
+    };
+    let read_cn = || {
+        registry::read_cn(cn.as_deref()?)
+            .inspect_err(|e| eprintln!("gh0st store: China's list: {e}"))
+            .ok()
+            .filter(|l| !l.apps.is_empty())
+    };
+    if china && let Some(l) = read_cn() {
+        return Ok(l);
+    }
+    let github = fetch_registry(&store::registry_source(), &tmp.join("registry.json"), false)
+        .and_then(|reg| registry::read(&reg, cn.as_deref()).map_err(|e| (Outcome::Failed, e)));
+    match github {
+        Err((o, e)) if !china => {
+            let l = read_cn().ok_or((o, e.clone()))?;
+            eprintln!(
+                "gh0st store: GitHub's list: {} {e}; using China's",
+                o.word()
+            );
+            Ok(l)
+        }
+        r => r,
+    }
+}
+
 /// The registry's bytes, from M5 over HTTPS or, as tests and host runs
 /// set it, a file. A `brief` fetch gives up soon: the China copy is
-/// optional, and a slow one would hold apt's lock for minutes.
+/// optional outside China, and a slow one would hold apt's lock for minutes.
 fn fetch_registry(src: &str, to: &Path, brief: bool) -> Result<Vec<u8>, Failure> {
     if src.starts_with('/') {
         return read_capped(Path::new(src), REGISTRY_MAX);
@@ -373,11 +398,12 @@ fn write_pinned(path: &Path, data: &[u8]) -> Result<Pinned, Failure> {
 type AppIcon = (String, String, String);
 
 /// The icon cache's name for an app's icon. M5 keeps an app's icon URL
-/// across versions, so a new version is a new icon too.
+/// across versions, so a new version is a new icon too. The same icon from
+/// M5's other server is not.
 fn icon_name((package, url, version): &AppIcon) -> String {
     format!(
         "{package}.{}.png",
-        store::url_key(&format!("{url} {version}"))
+        store::url_key(&format!("{} {version}", registry::art_key(url)))
     )
 }
 
@@ -523,7 +549,8 @@ fn curl_result(code: Option<i32>) -> Result<(), Failure> {
 
 /// The catalog an install may use, refreshed first: M5 deletes an app's
 /// deb once it publishes the next version. A failed refresh is fine while
-/// the one on disk is still valid.
+/// the one on disk is still valid, and has GitHub's URLs when the user
+/// chose GitHub.
 fn catalog_for_install(st: &mut State, mirror: Mirror) -> Result<Catalog, Failure> {
     let now = update::now();
     let mut rep = Reporter::at(store::progress_path(), true);
@@ -532,7 +559,8 @@ fn catalog_for_install(st: &mut State, mirror: Mirror) -> Result<Catalog, Failur
     let r = refresh(st, &mut rep, mirror);
     drop(rep);
     if let Err(e) = r
-        && Catalog::load().is_none_or(|c| c.expires <= now)
+        && Catalog::load()
+            .is_none_or(|c| c.expires <= now || (mirror == Mirror::GitHub && c.from_china()))
     {
         return Err(e);
     }
@@ -960,12 +988,27 @@ fn remove(pkg: &str) -> Result<(), Failure> {
     }
     // Taken out of its sandbox, it goes back in: an app installed later
     // under the name starts sandboxed.
-    if let Some(stem) = stem
-        && gh0st_core::unsandboxed::listed(&stem)
+    if let Some(stem) = &stem
+        && gh0st_core::unsandboxed::listed(stem)
     {
         let list = std::path::Path::new(gh0st_core::unsandboxed::LIST);
-        if let Err(e) = crate::helper::set_unsandboxed(list, &stem, false) {
+        if let Err(e) = crate::helper::set_unsandboxed(list, stem, false) {
             eprintln!("gh0st store: isolation: {e}");
+        }
+    }
+    // Nor does a block, or no password, carry over to an app installed
+    // later under the name: it asks, as any app does.
+    if let Some(stem) = stem
+        && gh0st_core::root::mode(&stem) != gh0st_core::root::Mode::Ask
+    {
+        let r = crate::helper::set_root_mode(
+            std::path::Path::new(gh0st_core::root::BLOCKED),
+            std::path::Path::new(gh0st_core::root::ALWAYS),
+            &stem,
+            gh0st_core::root::Mode::Ask,
+        );
+        if let Err(e) = r {
+            eprintln!("gh0st store: root access: {e}");
         }
     }
     Ok(())

@@ -52,6 +52,7 @@ fn top(c: &mut Canvas, t: &Theme, title: &str, context: &str, net: Net) {
         net,
         bluetooth: false,
         tools: false,
+        root: false,
         notices: 0,
     };
     widgets::status_bar(c, t, &s);
@@ -277,7 +278,7 @@ fn settings_page(c: &mut Canvas, t: &Theme, id: PageId, selected: usize) {
 
 fn country(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "Country", &setup(1), Net::None);
+    top(&mut c, t, "Country", &setup(1), Net::Off);
     let st = State {
         country_query: "un".into(),
         country_skip: true,
@@ -295,7 +296,7 @@ fn country(t: &Theme) -> Canvas {
 
 fn time_zone(t: &Theme) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "Time zone", &setup(2), Net::None);
+    top(&mut c, t, "Time zone", &setup(2), Net::Off);
     let items = [
         row(t, "", "New York", Trailing::Value("UTC\u{2212}5")),
         row(t, "", "Chicago", Trailing::Value("UTC\u{2212}6")),
@@ -311,7 +312,7 @@ fn time_zone(t: &Theme) -> Canvas {
 
 fn privacy(t: &Theme, selected: usize) -> Canvas {
     let mut c = frame(t);
-    top(&mut c, t, "Privacy", &setup(3), Net::None);
+    top(&mut c, t, "Privacy", &setup(3), Net::Off);
     let items = [
         row(t, "tag", "Send device name", Trailing::Toggle(false)),
         row(t, "globe", "IPv6 privacy address", Trailing::Toggle(true)),

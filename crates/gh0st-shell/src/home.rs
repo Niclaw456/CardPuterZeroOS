@@ -27,7 +27,7 @@ use gh0st_ui::image::Image;
 use gh0st_ui::marquee::Marquee;
 use gh0st_ui::theme::Theme;
 use gh0st_ui::widgets::{self, AppItem, Status, Visual};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -198,55 +198,98 @@ pub enum Icon {
     System { name: &'static str },
     /// A baked symbol on a badge in theme tint `tint`.
     Symbol { name: &'static str, tint: usize },
-    /// The app's own PNG, scaled once for each badge size. Shared, so a
-    /// rescan reuses it instead of decoding again.
+    /// The app's own PNG. Shared, so a rescan reuses it instead of decoding
+    /// again.
     Picture(Rc<Picture>),
     /// No usable icon: the first letter of the name.
     Letter { tint: usize },
 }
 
 pub struct Picture {
+    /// Empty for a folder's art, which has no file.
+    path: PathBuf,
+    /// Decoded the first time the picture draws, so a list of hundreds costs
+    /// a header read for each app until the user scrolls to it.
+    art: OnceCell<Option<Art>>,
+}
+
+/// A picture scaled once for each badge size.
+pub struct Art {
     pub large: Image,
     pub small: Image,
     /// For a top-bar slot.
     pub tiny: Image,
-    path: PathBuf,
-    /// The row layout's centre and side cards: decoded the first time the
-    /// row draws, so the other layouts never hold them.
-    row: OnceCell<Option<(Image, Image)>>,
+}
+
+/// The large and small badges' picture sizes, an inset inside each, and a
+/// bar slot's.
+#[derive(Clone, Copy)]
+pub struct ArtSizes {
+    large: i32,
+    small: i32,
+    tiny: i32,
+}
+
+impl ArtSizes {
+    pub fn new(t: &Theme) -> ArtSizes {
+        ArtSizes {
+            large: t.m.badge - 6,
+            small: t.m.badge_small - 4,
+            tiny: t.m.slot_icon,
+        }
+    }
 }
 
 impl Picture {
-    /// The picture fills the card, its corners rounded as the card's, so
-    /// an app's square art reads as a card, as in stock's slider.
-    fn row(&self, t: &Theme) -> Option<&(Image, Image)> {
-        self.row
+    pub fn art(&self, s: ArtSizes) -> Option<&Art> {
+        self.art
             .get_or_init(|| {
-                let card = |size: i32| {
-                    let mut img = Image::load_png(&self.path, size as u32).ok()?;
-                    img.round(t.m.row_card_r * size / t.m.row_card);
-                    Some(img)
-                };
-                Some((card(t.m.row_card)?, card(t.m.row_card_side)?))
+                if self.path.as_os_str().is_empty() {
+                    return None;
+                }
+                let sizes = [s.large, s.small, s.tiny].map(|v| v as u32);
+                let [large, small, tiny] = gh0st_ui::image::load_png_sizes(&self.path, &sizes)
+                    .ok()?
+                    .try_into()
+                    .ok()?;
+                Some(Art { large, small, tiny })
             })
             .as_ref()
     }
 }
 
+/// The row layout's centre and side cards for a picture. The picture fills
+/// the card, its corners rounded as the card's, so an app's square art
+/// reads as a card, as in stock's slider.
+pub type Cards = (Image, Image);
+
+/// A picture's cards; None once they failed, so the file isn't read again.
+type CardsFor = (Rc<Picture>, Option<Rc<Cards>>);
+
+/// Cards kept decoded: the row shows five at most, mid-slide.
+const ROW_CARDS: usize = 8;
+
+fn row_cards(path: &std::path::Path, t: &Theme) -> Option<Cards> {
+    let sizes = [t.m.row_card, t.m.row_card_side];
+    let [mut big, mut side] = gh0st_ui::image::load_png_sizes(path, &sizes.map(|v| v as u32))
+        .ok()?
+        .try_into()
+        .ok()?;
+    big.round(t.m.row_card_r);
+    side.round(t.m.row_card_r * t.m.row_card_side / t.m.row_card);
+    Some((big, side))
+}
+
 impl Icon {
-    /// Loads a PNG for both badge sizes, leaving an inset inside each, and
-    /// for a bar slot.
-    pub fn picture(path: &std::path::Path, t: &Theme) -> Result<Icon, String> {
-        let (large, small) = art_sizes(t);
-        let large = Image::load_png(path, large as u32)?;
-        let small = Image::load_png(path, small as u32)?;
-        let tiny = Image::load_png(path, t.m.slot_icon as u32)?;
+    /// An app's own PNG, decoded when it first draws. Only its header is read
+    /// now: a file that isn't a PNG gets a letter instead.
+    pub fn picture(path: &std::path::Path) -> Result<Icon, String> {
+        if !gh0st_ui::image::png_file_ok(path) {
+            return Err(format!("{}: not a usable PNG", path.display()));
+        }
         Ok(Icon::Picture(Rc::new(Picture {
-            large,
-            small,
-            tiny,
             path: path.to_path_buf(),
-            row: OnceCell::new(),
+            art: OnceCell::new(),
         })))
     }
 }
@@ -394,8 +437,11 @@ pub struct Home {
     /// First item of `shown` on screen.
     top: usize,
     geo: Geo,
-    /// The large and small badges' picture sizes, for folder art.
-    art: (i32, i32),
+    /// Picture sizes, for folder art.
+    art: ArtSizes,
+    /// The row's cards, most recent first: decoded as they come into view,
+    /// so a row of hundreds holds a handful.
+    cards: RefCell<Vec<CardsFor>>,
     animations: bool,
     anim: Option<Anim>,
     /// The selected name, sliding once when it is too long.
@@ -416,7 +462,7 @@ impl Home {
             sort: Sort::Default,
             mode: Mode::Nav,
             query: LineEdit::new(),
-            entries: with_folders(entries, art_sizes(t)),
+            entries: with_folders(entries, ArtSizes::new(t)),
             pins: pins.to_vec(),
             order: Vec::new(),
             open: None,
@@ -424,7 +470,8 @@ impl Home {
             selected: 0,
             top: 0,
             geo: Geo::new(t),
-            art: art_sizes(t),
+            art: ArtSizes::new(t),
+            cards: RefCell::new(Vec::new()),
             animations: true,
             marquee: Marquee::default(),
             covered: false,
@@ -529,6 +576,9 @@ impl Home {
     pub fn set_layout(&mut self, layout: Layout) {
         if layout != self.layout {
             self.anim = None;
+        }
+        if layout != Layout::Row {
+            self.cards.get_mut().clear();
         }
         self.layout = layout;
         self.keep_visible();
@@ -742,7 +792,8 @@ impl Home {
         out
     }
 
-    /// Search: `d` results on, in their order, in every layout.
+    /// Search: `d` results on, in their order, in every layout. The grid keeps
+    /// moving one result at a time across row ends.
     pub fn walk(&mut self, d: i32, now: u64) {
         match self.layout {
             Layout::Grid => self.move_by(d, 0, now),
@@ -776,9 +827,10 @@ impl Home {
         }
     }
 
-    /// Arrow movement. In the grid, left and right step and wrap into the next
-    /// row and page; up and down move a row. In the list, up and down step and
-    /// left and right jump a screen.
+    /// Arrow movement. In the grid, left and right step across a row and turn
+    /// the page at its ends, or wrap to the row beside it when there is no page
+    /// that way; up and down move a row. In the list, up and down step and left
+    /// and right jump a screen.
     pub fn move_by(&mut self, dx: i32, dy: i32, now: u64) {
         let n = self.shown.len();
         if n == 0 {
@@ -795,20 +847,47 @@ impl Home {
         let target = match self.layout {
             Layout::Grid => {
                 let cols = self.geo.cols as i64;
-                let mut t = s + dx as i64;
-                if dy > 0 {
+                let per = cols * self.geo.rows as i64;
+                if self.mode == Mode::Search {
+                    s + dx as i64
+                } else if dx > 0 {
+                    let col = s % cols;
+                    if col + 1 < cols && s < last as i64 {
+                        s + 1
+                    } else {
+                        let next_page = s / per * per + per;
+                        let same_row = next_page + (s % per) / cols * cols;
+                        if same_row <= last as i64 {
+                            same_row
+                        } else if next_page <= last as i64 {
+                            next_page
+                        } else {
+                            (s + 1).min(last as i64)
+                        }
+                    }
+                } else if dx < 0 {
+                    if s % cols > 0 {
+                        s - 1
+                    } else if s >= per {
+                        let prev_page = s / per * per - per;
+                        prev_page + (s % per) / cols * cols + cols - 1
+                    } else {
+                        s - 1
+                    }
+                } else if dy > 0 {
                     let next_row_start = (s / cols + 1) * cols;
-                    t = if s + cols <= last as i64 {
+                    if s + cols <= last as i64 {
                         s + cols
                     } else if next_row_start <= last as i64 {
                         last as i64
                     } else {
                         s
-                    };
+                    }
                 } else if dy < 0 {
-                    t = if s >= cols { s - cols } else { s };
+                    if s >= cols { s - cols } else { s }
+                } else {
+                    s
                 }
-                t
             }
             Layout::List => s + dy as i64 + dx as i64 * self.geo.list_rows as i64,
             Layout::Row => s,
@@ -995,7 +1074,13 @@ impl Home {
             })
             .collect();
         let pin = |i: usize| self.pin(&self.entries[i]).unwrap_or(usize::MAX);
-        ranked.sort_by_cached_key(|&(s, i)| (s, pin(i), i));
+        // "Keyboard" goes before "Keyboard Guide": the exact name leads, even
+        // a pin, and of names that match alike, the one with fewer words.
+        ranked.sort_by_cached_key(|&(s, i)| {
+            let name = self.entries[i].name.to_lowercase();
+            let words = name.split_whitespace().count();
+            (s, name != q, pin(i), words, i)
+        });
         self.shown = ranked.into_iter().map(|(_, i)| i).collect();
         self.selected = 0;
         self.top = 0;
@@ -1184,6 +1269,28 @@ impl Home {
     /// side, each with its name under it. Mid-slide, each card moves and
     /// grows or shrinks from one place `dir` over, and the ones leaving or
     /// arriving come from off the screen.
+    /// `icon`'s row cards, decoded the first time it comes into view. None:
+    /// not a picture with a file, so the row draws the large art.
+    fn cards(&self, t: &Theme, icon: &Icon) -> Option<Rc<Cards>> {
+        let Icon::Picture(p) = icon else {
+            return None;
+        };
+        if p.path.as_os_str().is_empty() {
+            return None;
+        }
+        let mut cards = self.cards.borrow_mut();
+        if let Some(i) = cards.iter().position(|(q, _)| Rc::ptr_eq(q, p)) {
+            let hit = cards.remove(i);
+            let out = hit.1.clone();
+            cards.insert(0, hit);
+            return out;
+        }
+        let made = row_cards(&p.path, t).map(Rc::new);
+        cards.insert(0, (p.clone(), made.clone()));
+        cards.truncate(ROW_CARDS);
+        made
+    }
+
     fn draw_row(&self, c: &mut Canvas, t: &Theme, now: u64, slide: Option<&Marquee>) {
         let (dir, p) = match self.anim {
             Some(
@@ -1208,12 +1315,12 @@ impl Home {
             let r = Rect::new(r.x + dx, r.y, r.w, r.h);
             let centre = k == 0;
             let e = &self.entries[self.shown[index]];
-            let size = if r.w >= (self.geo.row_card + self.geo.row_card_side) / 2 {
-                Size::Row
-            } else {
-                Size::RowSide
+            let big = r.w >= (self.geo.row_card + self.geo.row_card_side) / 2;
+            let cards = self.cards(t, &e.icon);
+            let v = match &cards {
+                Some(c) => Visual::Image(if big { &c.0 } else { &c.1 }),
+                None => visual(t, &e.icon, &e.name, Size::Large),
             };
-            let v = visual(t, &e.icon, &e.name, size);
             widgets::badge(c, t, r, &v, centre);
             widgets::count_badge(c, t, r, e.count);
             let f = if centre { t.f.small_bold } else { t.f.small };
@@ -1284,12 +1391,6 @@ impl Home {
     }
 }
 
-/// The large and small badges' picture sizes, an inset inside each: an
-/// app's own and a folder's art.
-fn art_sizes(t: &Theme) -> (i32, i32) {
-    (t.m.badge - 6, t.m.badge_small - 4)
-}
-
 /// An item's line in the pins file: an app's file, or `folder:<name>`.
 pub fn pin_key(e: &Entry) -> String {
     if e.is_folder {
@@ -1310,7 +1411,7 @@ fn folder_count(entries: &[Entry], name: &str) -> u32 {
 
 /// Home's apps with a tile for each folder, where the folder's first app
 /// sits in the app order. Pins don't change that order.
-fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
+fn with_folders(apps: Vec<Entry>, art: ArtSizes) -> Vec<Entry> {
     let mut tiles: Vec<Entry> = Vec::new();
     for (i, e) in apps.iter().enumerate() {
         if e.folder.is_empty() || tiles.iter().any(|t| t.id == e.folder) {
@@ -1343,28 +1444,28 @@ fn with_folders(apps: Vec<Entry>, art: (i32, i32)) -> Vec<Entry> {
 /// A folder's icon: its first four apps' pictures in a 2x2, as a phone
 /// draws one. Symbols and letters don't shrink well, so a folder of those
 /// alone shows the folder symbol in the theme's colours.
-fn folder_icon(apps: &[&Entry], (large, small): (i32, i32)) -> Icon {
-    let pics: Vec<&Picture> = apps
+fn folder_icon(apps: &[&Entry], sizes: ArtSizes) -> Icon {
+    let arts: Vec<&Art> = apps
         .iter()
         .filter_map(|e| match &e.icon {
-            Icon::Picture(p) => Some(p.as_ref()),
+            Icon::Picture(p) => p.art(sizes),
             _ => None,
         })
         .take(4)
         .collect();
-    if pics.is_empty() {
+    if arts.is_empty() {
         return Icon::System { name: "folder" };
     }
-    let big: Vec<&Image> = pics.iter().map(|p| &p.large).collect();
-    let little: Vec<&Image> = pics.iter().map(|p| &p.small).collect();
-    let small_art = quad(&little, small);
+    let big: Vec<&Image> = arts.iter().map(|a| &a.large).collect();
+    let little: Vec<&Image> = arts.iter().map(|a| &a.small).collect();
+    let art = Art {
+        large: quad(&big, sizes.large),
+        small: quad(&little, sizes.small),
+        tiny: quad(&little, sizes.small),
+    };
     Icon::Picture(Rc::new(Picture {
-        large: quad(&big, large),
-        tiny: quad(&little, small),
-        small: small_art,
         path: PathBuf::new(),
-        // No file to load a card from: the row draws the large art.
-        row: OnceCell::from(None),
+        art: OnceCell::from(Some(art)),
     }))
 }
 
@@ -1431,10 +1532,6 @@ fn shrink(img: &Image, q: i32) -> Image {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
-    /// The row layout's centre card.
-    Row,
-    /// The row layout's side cards.
-    RowSide,
     /// A grid tile or switcher card.
     Large,
     /// A list row.
@@ -1452,13 +1549,18 @@ pub fn visual<'a>(t: &Theme, icon: &'a Icon, name: &str, size: Size) -> Visual<'
             icon: name,
             tint: tint(*i),
         },
-        Icon::Picture(p) => Visual::Image(match size {
-            Size::Row => p.row(t).map_or(&p.large, |r| &r.0),
-            Size::RowSide => p.row(t).map_or(&p.large, |r| &r.1),
-            Size::Large => &p.large,
-            Size::Small => &p.small,
-            Size::Tiny => &p.tiny,
-        }),
+        Icon::Picture(p) => match p.art(ArtSizes::new(t)) {
+            Some(a) => Visual::Image(match size {
+                Size::Large => &a.large,
+                Size::Small => &a.small,
+                Size::Tiny => &a.tiny,
+            }),
+            // The file changed or went since the header read.
+            None => Visual::Letter {
+                ch: name.chars().next().unwrap_or('?'),
+                tint: tint(name.len()),
+            },
+        },
         Icon::Letter { tint: i } => Visual::Letter {
             ch: name.chars().next().unwrap_or('?'),
             tint: tint(*i),
@@ -1529,6 +1631,62 @@ mod tests {
                 seen: 0,
             })
             .collect()
+    }
+
+    #[test]
+    fn pictures_decode_when_drawn_and_the_row_keeps_a_handful_of_cards() {
+        let dir = std::env::temp_dir().join(format!("gh0st-pics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("art.png");
+        gh0st_ui::snapshot::write_png(&Canvas::new(8, 8), &png, 1).unwrap();
+        let entries: Vec<Entry> = (0..40)
+            .map(|i| {
+                let path = dir.join(format!("{i}.png"));
+                std::fs::copy(&png, &path).unwrap();
+                Entry {
+                    id: format!("app{i}"),
+                    name: format!("App {i}"),
+                    note: String::new(),
+                    icon: Icon::picture(&path).unwrap(),
+                    count: 0,
+                    folder: String::new(),
+                    is_folder: false,
+                    seen: 0,
+                }
+            })
+            .collect();
+        let decoded = |h: &Home| {
+            h.entries
+                .iter()
+                .filter(|e| matches!(&e.icon, Icon::Picture(p) if p.art.get().is_some()))
+                .count()
+        };
+        let mut h = Home::new(entries, &[], Layout::Row, &Theme::default());
+        h.set_animations(false);
+        assert_eq!(decoded(&h), 0, "nothing decodes before a frame");
+        for i in 0..40 {
+            h.select(i);
+            frame(&h, 0);
+        }
+        assert!(h.cards.borrow().len() <= ROW_CARDS);
+        assert_eq!(decoded(&h), 0, "the row draws cards, not badge art");
+        h.set_layout(Layout::Grid);
+        assert!(h.cards.borrow().is_empty());
+        frame(&h, 0);
+        let n = decoded(&h);
+        assert!(n > 0 && n <= h.per_screen(), "{n}: one page of the grid");
+        // A file broken since its header read draws a letter, not a panic.
+        let Icon::Picture(p) = &h.entries[0].icon else {
+            panic!("a picture");
+        };
+        assert!(p.art.get().is_none(), "off the last page");
+        std::fs::write(&p.path, b"\x89PNG\r\n\x1a\nbroken").unwrap();
+        let t = Theme::default();
+        assert!(matches!(
+            visual(&t, &h.entries[0].icon, "App 0", Size::Large),
+            Visual::Letter { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1925,12 +2083,70 @@ mod tests {
     ];
 
     #[test]
-    fn grid_right_from_the_last_tile_of_a_page_turns_the_page() {
+    fn search_puts_a_name_before_a_longer_one_that_starts_with_it() {
+        let find = |pins: &[&str], q: &str| {
+            let mut h = home(&["Keyboard Guide", "Keyring", "Keyboard"], Layout::Grid);
+            h.pins = pins.iter().map(|p| p.to_string()).collect();
+            h.start_search();
+            q.chars().for_each(|c| h.type_char(c));
+            names(&h).join(", ")
+        };
+        assert_eq!(find(&[], "key"), "Keyring, Keyboard, Keyboard Guide");
+        assert_eq!(find(&[], "Keyboard"), "Keyboard, Keyboard Guide");
+        let pin = ["keyboard guide"];
+        assert_eq!(find(&pin, "keyb"), "Keyboard Guide, Keyboard");
+        assert_eq!(find(&pin, "keyboard"), "Keyboard, Keyboard Guide");
+    }
+
+    #[test]
+    fn grid_right_and_left_turn_the_page_at_a_row_end() {
         let mut h = home(&TEN, Layout::Grid);
+        assert_eq!(h.per_screen(), 8);
+        h.select(3);
+        h.move_by(1, 0, 0);
+        assert_eq!(
+            (h.selected, h.top),
+            (8, 8),
+            "right from the row end goes on"
+        );
+        h.move_by(-1, 0, 0);
+        assert_eq!(
+            (h.selected, h.top),
+            (3, 0),
+            "left from the row start goes back"
+        );
         h.select(7);
-        assert_eq!(h.top, 0);
         h.move_by(1, 0, 0);
         assert_eq!((h.selected, h.top), (8, 8));
+        h.select(8);
+        h.move_by(-1, 0, 0);
+        assert_eq!((h.selected, h.top), (3, 0), "left keeps to the same row");
+        h.select(4);
+        h.move_by(-1, 0, 0);
+        assert_eq!(
+            (h.selected, h.top),
+            (3, 0),
+            "the first page keeps the old row wrap"
+        );
+        h.select(0);
+        h.move_by(-1, 0, 0);
+        assert_eq!((h.selected, h.top), (0, 0), "nothing before the first page");
+        let names = [
+            "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
+        ];
+        let mut full = home(&names, Layout::Grid);
+        full.select(7);
+        full.move_by(1, 0, 0);
+        assert_eq!((full.selected, full.top), (12, 8), "the second row goes on");
+        full.move_by(-1, 0, 0);
+        assert_eq!((full.selected, full.top), (7, 0), "and back");
+        full.select(11);
+        full.move_by(1, 0, 0);
+        assert_eq!(
+            (full.selected, full.top),
+            (12, 8),
+            "the last page keeps the old row wrap"
+        );
     }
 
     #[test]
@@ -2037,6 +2253,27 @@ mod tests {
         assert_eq!(l.selected, 1, "one row, not a screen");
     }
 
+    #[test]
+    fn search_walks_the_grid_in_order_across_row_ends() {
+        let names = [
+            "App 0", "App 1", "App 2", "App 3", "App 4", "App 5", "App 6", "App 7", "App 8",
+            "App 9", "App 10", "App 11", "App 12", "App 13", "App 14", "App 15",
+        ];
+        let mut h = home(&names, Layout::Grid);
+        assert_eq!(h.per_screen(), 8);
+        h.start_search();
+        h.type_char('a');
+        assert_eq!(h.shown.len(), names.len());
+        for expected in 1..names.len() {
+            h.walk(1, 0);
+            assert_eq!(h.selected, expected, "one result at a time past a row end");
+        }
+        for expected in (0..names.len() - 1).rev() {
+            h.walk(-1, 0);
+            assert_eq!(h.selected, expected, "and back past a row start");
+        }
+    }
+
     /// Draws home at `now` and returns the frame.
     fn frame(h: &Home, now: u64) -> Vec<u16> {
         let t = Theme::default();
@@ -2055,6 +2292,7 @@ mod tests {
             net: widgets::Net::None,
             bluetooth: false,
             tools: false,
+            root: false,
             notices: 0,
         };
         h.draw(&mut c, &t, &status, now);

@@ -827,3 +827,25 @@ fn keys_deep_in_a_long_line_step_one_character_and_show_it() {
     assert!(shows_cursor(&mut d), "scrolled with wrap on");
     assert!(d.lint().is_empty());
 }
+
+/// Enter on the menu's Keys row opens both models. Picking the one set
+/// changes nothing; the other is set and saved.
+#[test]
+fn a_keys_pick_sets_the_model() {
+    let p = temp("keys.txt", b"x\n");
+    let mut d = editing(&p);
+    let saved = |d: &Driver| {
+        gh0st_core::config::Config::load(&d.home().with_file_name("config.json"))
+            .get_str("gh0st.text.keys")
+            .map(str::to_string)
+    };
+    let keys_row = format!("help\n8\n{}enter", "fn+x\n".repeat(17));
+    d.keys("help\n8").wait(50);
+    assert!(d.menu_open());
+    d.keys("esc\nesc").wait(50);
+    d.keys(&keys_row).keys("1").wait(50);
+    assert!(!d.menu_open());
+    assert_eq!(saved(&d), None, "Always type was set");
+    d.keys(&keys_row).keys("2").wait(50);
+    assert_eq!(saved(&d).as_deref(), Some("modal"));
+}

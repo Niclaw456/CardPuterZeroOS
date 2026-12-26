@@ -74,6 +74,8 @@ pub struct Command {
     pub(crate) hint: &'static str,
     /// A chip over key 5, 6 or 7 that runs it: key, icon, word.
     pub(crate) chip: Option<(u8, &'static str, &'static str)>,
+    /// Every value of a choice, for its full list.
+    pub(crate) options: Vec<Cow<'static, str>>,
     flags: u8,
 }
 
@@ -89,6 +91,7 @@ impl Command {
             live: true,
             hint: "",
             chip: None,
+            options: Vec::new(),
             flags: MENU,
         }
     }
@@ -122,6 +125,27 @@ impl Command {
         debug_assert!(keys_ok(spec), "bad key spec {spec:?}");
         self.keys = spec;
         self
+    }
+
+    /// Every value of a choice, in order. Enter on its menu row then opens
+    /// the full list, the value set checked, and a pick comes back as
+    /// [`Step::Nth`], counted from 0. Left and Right still step it. Without
+    /// them Enter steps forward.
+    pub fn options<I, S>(mut self, all: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<Cow<'static, str>>,
+    {
+        self.options = all.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The place of the choice's value among its options.
+    pub(crate) fn current_option(&self) -> Option<usize> {
+        match &self.kind {
+            Kind::Choice(v) => self.options.iter().position(|o| o == v),
+            _ => None,
+        }
     }
 
     /// A chip over key 5, 6 or 7 that runs it while it is live: an icon and

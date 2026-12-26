@@ -7,11 +7,29 @@ set -e
 dpkg-maintscript-helper rm_conffile /etc/sudoers.d/gh0st-root-apps @GH0ST_VERSION@ gh0st -- "$@"
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
-    systemd-tmpfiles --create gh0st-update.conf gh0st-store.conf gh0st-deb.conf gh0st-nettools.conf || true
+    systemd-tmpfiles --create gh0st-update.conf gh0st-store.conf gh0st-deb.conf gh0st-nettools.conf \
+        gh0st-root.conf || true
+    systemctl enable --now gh0st-root.socket >/dev/null 2>&1 || true
 fi
-# Apps no longer get root (docs/isolation.md): older versions' grant list
-# goes. dpkg already took their PAM profile, sudoers file and sudo shim.
+# Older versions' root grants go: they skipped the password. Now every
+# app's sudo asks for it, and root's list holds the apps the user blocked,
+# /etc/gh0st/root-blocked (docs/isolation.md). dpkg already took their PAM
+# profile, sudoers file and sudo shim.
 # The Store pins no Debian package out any more.
+# The real sudo asks the user too, NOPASSWD rules or not: copied in only
+# if visudo takes it, so sudo never breaks.
 if [ "$1" = configure ]; then
-    rm -f /etc/gh0st/root-apps /etc/apt/preferences.d/gh0st-store.pref
+    src=/usr/share/gh0st/sudoers/zzzz-gh0st
+    tmp=/etc/sudoers.d/.zzzz-gh0st.new
+    if [ -f "$src" ] && command -v visudo >/dev/null 2>&1; then
+        install -m 0440 -o root -g root "$src" "$tmp"
+        if visudo -cf "$tmp" >/dev/null 2>&1; then
+            mv -f "$tmp" /etc/sudoers.d/zzzz-gh0st
+        else
+            rm -f "$tmp"
+        fi
+    fi
+fi
+if [ "$1" = configure ]; then
+    rm -f /etc/gh0st/root-apps /etc/gh0st/root /etc/apt/preferences.d/gh0st-store.pref
 fi

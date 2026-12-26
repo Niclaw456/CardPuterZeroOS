@@ -5,6 +5,7 @@
 use super::{Act, Body, Choice, Command, ConnField, Item, Line, Page, PageId, Setting, Value};
 use gh0st_core::apps::{Layout, Sort};
 use gh0st_core::hotspot::{self, Security};
+use gh0st_core::ports::State as Ports;
 use gh0st_core::sysconf::{self, CpuMode, GpuMem, NmPrivacy};
 
 /// Screen-off choices, in seconds. 0 is never.
@@ -163,6 +164,8 @@ pub struct AppRow {
     /// It asks for Network tools (`X-Gh0st-Permissions=nettools`), so it
     /// has their switch.
     pub nettools: bool,
+    /// What its sudo does (`gh0st_core::root::mode`).
+    pub root: gh0st_core::root::Mode,
 }
 
 /// An app's sandbox rows: the switch, and what it may reach inside.
@@ -221,6 +224,15 @@ fn isolation_rows(a: &AppRow) -> Vec<Item> {
             "Network tools",
             Value::Toggle(iso.grants.nettools),
             Act::Set(Setting::AppNetTools(f())),
+        ));
+    }
+    // In a sandbox or not: the helper checks the block list either way.
+    if !a.ours {
+        rows.push(Item::new(
+            "skull",
+            "Root access",
+            Value::Choice(a.root.label().into()),
+            Act::Set(Setting::AppRoot(f())),
         ));
     }
     // In a sandbox or not: the bridge loads either way.
@@ -443,12 +455,10 @@ pub struct State {
     pub dark_wifi: Option<i64>,
     /// The built-in Ethernet chip may suspend; None without it.
     pub usb_power: Option<bool>,
-    /// 5 V out on the Grove port and the 14-pin header; None where the
-    /// board can't switch it.
-    pub grove_5v: Option<bool>,
-    pub ext_5v: Option<bool>,
     /// `gh0st.drives.automount`: the shell mounts drives as they plug in.
     pub drive_automount: bool,
+    /// The EXT header's and the Grove port's switches.
+    pub ports: Ports,
     /// The local date and time, "2026-11-21 14:32", when System opened.
     pub now: String,
     /// `gpu_mem` in config.txt, and what the firmware runs with now.
@@ -886,8 +896,9 @@ pub fn build(id: &PageId, s: &State) -> Page {
             vec![("U", "scan"), ("Del", "forget")],
         ),
         PageId::System => ("System", Body::List(system(s)), vec![]),
-        PageId::Usb => ("USB and ports", Body::List(usb(s)), vec![]),
+        PageId::Usb => ("USB and HDMI", Body::List(usb(s)), vec![]),
         PageId::Startup => ("Start at boot", Body::List(startup(s)), vec![]),
+        PageId::ExtPort => ("ExtPort", Body::List(ext_port(s)), vec![]),
         PageId::TimeZone(region) => ("Time zone", Body::List(zones(s, region.as_deref())), vec![]),
         PageId::CountryZones => ("Time zone", Body::List(country_zones(s)), vec![]),
         PageId::Advanced => ("Advanced", Body::List(advanced(s)), vec![]),
@@ -1010,7 +1021,7 @@ fn root(s: &State) -> Vec<Item> {
     } else {
         pct(s.volume)
     };
-    vec![
+    let mut out = vec![
         link("wifi", "Wi-Fi", wifi, PageId::Wifi),
         link(
             "radio-tower",
@@ -1027,7 +1038,12 @@ fn root(s: &State) -> Vec<Item> {
         link("bluetooth", "Bluetooth", on_off(s.bt_on), PageId::Bluetooth),
         link("sun", "Display", pct(s.brightness), PageId::Display),
         link("volume-2", "Sound", sound, PageId::Sound),
-        link("usb", "USB and ports", String::new(), PageId::Usb),
+        link("usb", "USB and HDMI", String::new(), PageId::Usb),
+    ];
+    if s.ports.any() {
+        out.push(link("plug-zap", "ExtPort", String::new(), PageId::ExtPort));
+    }
+    out.extend([
         link(
             "palette",
             "Appearance",
@@ -1046,7 +1062,8 @@ fn root(s: &State) -> Vec<Item> {
         link("info", "About", String::new(), PageId::About),
         // Last, so the rows above keep their places.
         link("globe", "Tailscale", s.tailscale.label(), PageId::Tailscale),
-    ]
+    ]);
+    out
 }
 
 fn wifi(s: &State) -> Vec<Item> {
@@ -1941,25 +1958,38 @@ fn usb(s: &State) -> Vec<Item> {
             Act::Set(Setting::UsbPower),
         ));
     }
-    for (on, label, set) in [
-        (s.grove_5v, "Grove port power", Setting::GrovePower),
-        (s.ext_5v, "14-pin header power", Setting::ExtPower),
-    ] {
-        if let Some(on) = on {
-            out.push(Item::new(
-                "plug-zap",
-                label,
-                Value::Toggle(on),
-                Act::Set(set),
-            ));
-        }
-    }
     out.push(Item::new(
         "monitor",
         "Start desktop on HDMI",
         Value::Toggle(s.desktop_auto),
         Act::Set(Setting::DesktopAuto),
     ));
+    out
+}
+
+/// What the Grove port carries: off and on for `grove_i2c`.
+pub const GROVE_MODES: [&str; 2] = ["UART", "I2C"];
+
+/// Named as on stock, which guides for modules point at.
+fn ext_port(s: &State) -> Vec<Item> {
+    let switch = |label, on, set| Item::new("plug-zap", label, Value::Toggle(on), Act::Set(set));
+    let mut out = Vec::new();
+    if let Some(on) = s.ports.ext_5v {
+        out.push(switch("Ext 5V", on, Setting::Ext5v));
+    }
+    if let Some(on) = s.ports.grove_5v {
+        out.push(switch("Grove 5V", on, Setting::Grove5v));
+        if let Some(i2c) = s.ports.grove_i2c {
+            // Switching the power puts it back to UART (`gh0st_core::ports`).
+            let (value, act) = if on {
+                let mode = GROVE_MODES[i2c as usize];
+                (Value::Choice(mode.into()), Act::Set(Setting::GroveMode))
+            } else {
+                (Value::Off("turn on Grove 5V"), Act::None)
+            };
+            out.push(Item::new("arrow-left-right", "Grove mode", value, act));
+        }
+    }
     out
 }
 
@@ -2379,8 +2409,11 @@ mod tests {
 
     #[test]
     fn root_links_every_page_and_shows_the_network() {
-        let p = build(&PageId::Root, &state());
-        assert_eq!(p.len(), 14);
+        let mut s = state();
+        assert_eq!(build(&PageId::Root, &s).len(), 14, "no ports, no row");
+        s.ports.ext_5v = Some(false);
+        let p = build(&PageId::Root, &s);
+        assert_eq!(p.len(), 15);
         assert_eq!(
             p.item(0).unwrap().value,
             Value::TextChevron("HomeNet".into())
@@ -2399,12 +2432,7 @@ mod tests {
         s.usb_power = Some(false);
         let p = build(&PageId::Usb, &s);
         assert_eq!(p.item(1).unwrap().act, Act::Set(Setting::UsbPower));
-        s.grove_5v = Some(true);
-        s.ext_5v = Some(false);
-        let p = build(&PageId::Usb, &s);
-        assert_eq!(p.item(2).unwrap().act, Act::Set(Setting::GrovePower));
-        assert_eq!(p.item(3).unwrap().value, Value::Toggle(false));
-        assert_eq!(p.item(4).unwrap().act, Act::Set(Setting::DesktopAuto));
+        assert_eq!(p.item(2).unwrap().act, Act::Set(Setting::DesktopAuto));
     }
 
     #[test]
@@ -2889,36 +2917,58 @@ mod tests {
                     "Network",
                     "Camera",
                     "Microphone",
-                    "Direct keyboard"
+                    "Direct keyboard",
+                    "Root access"
                 ]
                 .map(String::from)
             )
         );
         s.apps[0].isolation.sandbox = false;
-        assert!(labels(&s).ends_with(&["Isolation".to_string()]));
+        assert!(labels(&s).ends_with(&["Isolation", "Root access"].map(String::from)));
         // With an input method installed, its row shows in a sandbox or not.
         s.apps[0].input_methods = true;
-        assert!(labels(&s).ends_with(&["Isolation", "Input methods"].map(String::from)));
+        assert!(labels(&s).ends_with(&["Root access", "Input methods"].map(String::from)));
         s.apps[0].isolation.sandbox = true;
-        assert!(labels(&s).ends_with(&["Direct keyboard", "Input methods"].map(String::from)));
-        // Ours take keys from the shell: no switch.
+        assert!(
+            labels(&s)
+                .ends_with(&["Direct keyboard", "Root access", "Input methods"].map(String::from))
+        );
+        // Ours take keys from the shell, and never want root: no switches.
         s.apps[0].ours = true;
         assert!(labels(&s).ends_with(&["Microphone", "Input methods"].map(String::from)));
         assert!(!every(&s).contains(&"Uninstall".to_string()));
         s.apps[0].ours = false;
         s.apps[0].input_methods = false;
         s.apps[0].isolation.sandbox = false;
-        // Taken out by the user: the switch puts it back, and Uninstall
-        // stays under it.
+        // Root access's choice, outside a sandbox too: one row, three
+        // answers, from root's lists. Uninstall stays under it.
+        use gh0st_core::root::Mode;
+        let row = |p: &Page, label: &str| {
+            let i = (0..p.len())
+                .find(|&i| p.item(i).is_some_and(|it| it.label == label))
+                .unwrap();
+            let it = p.item(i).unwrap();
+            (it.act.clone(), it.value.clone())
+        };
+        for (m, word) in [
+            (Mode::Never, "Never"),
+            (Mode::Ask, "Ask once"),
+            (Mode::Always, "Always"),
+        ] {
+            s.apps[0].root = m;
+            let p = build(&id, &s);
+            assert_eq!(p.item(p.len() - 1).unwrap().label, "Uninstall");
+            let (act, value) = row(&p, "Root access");
+            assert_eq!(act, Act::Set(Setting::AppRoot("zsynth.desktop".into())));
+            assert_eq!(value, Value::Choice(word.into()));
+        }
+        // Taken out by the user: the switch puts it back.
         s.apps[0].exempt = Some(Exempt::User);
         let p = build(&id, &s);
         assert_eq!(p.item(p.len() - 1).unwrap().label, "Uninstall");
-        let last = p.item(p.len() - 2).unwrap();
-        assert_eq!(last.value, Value::Toggle(false));
-        assert_eq!(
-            last.act,
-            Act::Set(Setting::AppIsolate("zsynth.desktop".into()))
-        );
+        let (act, value) = row(&p, "Isolation");
+        assert_eq!(value, Value::Toggle(false));
+        assert_eq!(act, Act::Set(Setting::AppIsolate("zsynth.desktop".into())));
         // Built in: no switch, only why. Built in is ours: no Uninstall.
         s.apps[0].exempt = Some(Exempt::BuiltIn);
         s.apps[0].ours = true;
@@ -2941,6 +2991,7 @@ mod tests {
             PageId::Appearance,
             PageId::Advanced,
             PageId::Usb,
+            PageId::ExtPort,
         ];
         let mut seen: Vec<(Act, &PageId)> = Vec::new();
         for id in &pages {

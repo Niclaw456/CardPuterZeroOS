@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Copies `$SITE/<name>` to the `-o` file, as curl -f would; exit 22 when
-/// the site lacks it, 7 when `$FAKE/offline` exists. With `-K` it serves
+/// the site lacks it, 7 when `$FAKE/offline` exists, and 35 for a host with
+/// a `$FAKE/reset-<host>`, as a reset TLS connection is. With `-K` it serves
 /// each `url` and `output` pair of the config and prints `-w`'s line for
 /// each, as `--parallel` does.
 const CURL: &str = r#"#!/bin/sh
@@ -23,7 +24,11 @@ for a in "$@"; do
     if [ "$next" = url ]; then url=$a; continue; fi
     case $a in -o) next=o ;; -K) next=K ;; --) next=url ;; esac
 done
-serve() { name=${1##*/}; [ -f "$SITE/$name" ] || return 22; cp "$SITE/$name" "$2"; }
+serve() {
+    host=${1#https://}; host=${host%%/*}
+    [ -e "$FAKE/reset-$host" ] && return 35
+    name=${1##*/}; [ -f "$SITE/$name" ] || return 22; cp "$SITE/$name" "$2"
+}
 if [ -n "$cfg" ]; then
     code=0
     while read -r key _ val; do
@@ -37,7 +42,7 @@ if [ -n "$cfg" ]; then
     done < "$cfg"
     exit $code
 fi
-serve "$url" "$out" || exit 22
+serve "$url" "$out"
 "#;
 
 /// Logs. A real remove empties the status file, as if dpkg removed the
@@ -96,6 +101,7 @@ impl Entry {
 
 const POOL: &str = "https://raw.githubusercontent.com/CardputerZero/packages/main/pool/main";
 const RELEASE: &str = "https://github.com/CardputerZero/packages/releases/download/apt-pool";
+const CN_POOL: &str = "https://cardputer-zero-repo.oss-cn-shenzhen.aliyuncs.com/packages/pool/main";
 
 /// M5's registry, schema 2, with these apps.
 fn registry(apps: &[Entry], description: &str) -> String {
@@ -211,7 +217,41 @@ impl Sim {
         }
     }
 
+    /// The China copy of the registry on the site: the same apps, every
+    /// URL on the mirror there.
+    fn publish_china(&self) {
+        let reg = std::fs::read_to_string(self.dir.join("site/registry.json")).unwrap();
+        self.site(
+            "cn-registry.json",
+            reg.replace(POOL, CN_POOL).replace(RELEASE, CN_POOL),
+        );
+    }
+
+    /// Resets every connection to GitHub, as China's network does.
+    fn block_github(&self) {
+        for host in ["m5.example", "raw.githubusercontent.com", "github.com"] {
+            self.set(&format!("reset-{host}"), true);
+        }
+    }
+
+    fn shot(&self) -> String {
+        About::find(&self.about().unwrap(), "acidzero")
+            .unwrap()
+            .shots[0]
+            .1
+            .clone()
+    }
+
+    fn clear_log(&self) {
+        std::fs::write(self.dir.join("log"), "").unwrap();
+    }
+
     fn job(&self, job: &str) -> State {
+        self.job_in("Europe/London", job)
+    }
+
+    /// Runs `job` on a device in `zone`.
+    fn job_in(&self, zone: &str, job: &str) -> State {
         std::fs::write(self.dir.join("run/job"), job).unwrap();
         let path = format!(
             "{}:{}",
@@ -221,6 +261,7 @@ impl Sim {
         let out = Command::new(env!("CARGO_BIN_EXE_gh0st"))
             .args(["store", "job"])
             .env("PATH", path)
+            .env("TZ", zone)
             .env("FAKE", &self.dir)
             .env("SITE", self.dir.join("site"))
             .env("GH0ST_STORE_REGISTRY", "https://m5.example/registry.json")
@@ -416,6 +457,97 @@ fn chinas_list_gives_its_urls_and_its_absence_none() {
     std::fs::remove_file(sim.dir.join("site/cn-registry.json")).unwrap();
     assert_eq!(sim.job("refresh\nmirror china\n").outcome, Outcome::Ok);
     assert!(sim.app().cn_url.is_empty());
+}
+
+#[test]
+fn in_china_everything_comes_from_the_china_copy() {
+    for (zone, mirror) in [("Europe/London", "china"), ("Asia/Shanghai", "auto")] {
+        let sim = Sim::new(&format!("cn-{mirror}"));
+        sim.publish("A synth.");
+        sim.publish_china();
+        sim.block_github();
+        let st = sim.job_in(zone, &format!("refresh\nmirror {mirror}\n"));
+        assert_eq!(st.outcome, Outcome::Ok, "{mirror}: {}", st.detail);
+        let a = sim.app();
+        assert!(a.url.starts_with(CN_POOL), "{}", a.url);
+        assert_eq!(a.url, a.cn_url);
+        assert!(sim.shot().starts_with(CN_POOL), "{}", sim.shot());
+        assert!(sim.icons().unwrap().png("acidzero").is_some());
+        let log = sim.log();
+        assert!(log.contains(&format!("icon {CN_POOL}")), "{log}");
+        assert!(!log.contains("m5.example"), "GitHub isn't asked: {log}");
+    }
+}
+
+#[test]
+fn each_server_stands_in_for_the_other_but_not_for_a_chosen_github() {
+    let sim = Sim::new("fallback");
+    sim.publish("A synth.");
+    sim.publish_china();
+    // Outside China, GitHub out of reach: the daily check's case too.
+    sim.block_github();
+    let st = sim.job("refresh\nmirror auto\n");
+    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
+    assert!(sim.app().url.starts_with(CN_POOL));
+    let old = sim.catalog();
+    // GitHub was chosen: China isn't asked, and the old list stays.
+    sim.clear_log();
+    let st = sim.job("refresh\nmirror github\n");
+    assert_eq!(st.outcome, Outcome::Offline, "{}", st.detail);
+    assert_eq!(sim.catalog(), old);
+    assert!(!sim.log().contains("cn.example"), "{}", sim.log());
+    // China's server down, or its copy unreadable: GitHub's list.
+    for h in ["m5.example", "raw.githubusercontent.com", "github.com"] {
+        sim.set(&format!("reset-{h}"), false);
+    }
+    sim.set("reset-cn.example", true);
+    let st = sim.job("refresh\nmirror china\n");
+    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
+    assert!(sim.app().url.starts_with(RELEASE));
+    sim.set("reset-cn.example", false);
+    for bad in ["{", r#"{"schema_version": 2, "apps": []}"#] {
+        sim.site("cn-registry.json", bad);
+        let st = sim.job("refresh\nmirror china\n");
+        assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
+        assert!(sim.app().url.starts_with(RELEASE));
+    }
+}
+
+#[test]
+fn another_server_brings_no_icon_again() {
+    let sim = Sim::new("icon-source");
+    sim.publish("A synth.");
+    sim.publish_china();
+    sim.job("refresh\nmirror github\n");
+    assert!(sim.log().contains("icon "), "{}", sim.log());
+    sim.clear_log();
+    sim.job("refresh\nmirror china\n");
+    assert!(sim.app().url.starts_with(CN_POOL));
+    assert!(!sim.log().contains("icon "), "{}", sim.log());
+    assert!(sim.icons().unwrap().png("acidzero").is_some());
+}
+
+#[test]
+fn an_install_in_china_needs_no_github() {
+    let sim = Sim::new("cn-install");
+    sim.publish_deb();
+    sim.publish_china();
+    sim.block_github();
+    let st = sim.job("install acidzero=0.2.0\nmirror china\n");
+    assert_eq!(st.outcome, Outcome::Ok, "{}", st.detail);
+    let log = sim.log();
+    assert!(
+        log.contains(&format!("{CN_POOL}/acidzero_0.2.0_arm64.deb")),
+        "{log}"
+    );
+    assert!(log.contains("apt-get install -y"), "{log}");
+
+    // GitHub chosen and out of reach: China's list, still here, doesn't
+    // stand in for it.
+    sim.clear_log();
+    let st = sim.job("install acidzero=0.2.0\nmirror github\n");
+    assert_eq!(st.outcome, Outcome::Offline, "{}", st.detail);
+    assert!(!sim.log().contains(CN_POOL), "{}", sim.log());
 }
 
 #[test]

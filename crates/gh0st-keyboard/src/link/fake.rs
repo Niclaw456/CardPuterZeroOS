@@ -15,6 +15,7 @@ pub struct Log {
     pub sent: Vec<Report>,
     pub answers: Vec<bool>,
     pub disconnects: Vec<String>,
+    pub nudges: usize,
 }
 
 pub type SharedLog = Rc<RefCell<Log>>;
@@ -27,6 +28,7 @@ pub struct FakeBt {
     pub devices: Vec<Device>,
     pub connected: Option<String>,
     pub listening: bool,
+    pub unheard: bool,
     pub wanted: Option<Advert>,
     pub asking: Option<Ask>,
     pub pairing: bool,
@@ -86,6 +88,13 @@ impl Bluetooth for FakeBt {
     }
     fn listening(&self) -> bool {
         self.listening
+    }
+    fn unheard(&self) -> bool {
+        self.unheard
+    }
+    fn nudge(&mut self) {
+        self.log.borrow_mut().nudges += 1;
+        self.unheard = false;
     }
     fn known(&self) -> bool {
         true

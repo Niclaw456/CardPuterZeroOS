@@ -465,6 +465,22 @@ fn l_steps_the_look_round_and_keeps_it() {
 }
 
 #[test]
+fn the_look_rows_full_list_picks_one_and_keeps_it() {
+    let _one = serial();
+    let (mut drv, _) = start(Source::Fake { camera: true }, "look-list");
+    // Mode, Zoom, Light, Gallery, Timer, Grid, then Look.
+    let look = "8\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nenter";
+    // Digits stop at 7: the ninth row is reached with Down.
+    drv.keys(look)
+        .keys("fn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nfn+x\nenter")
+        .pump(50);
+    assert!(!drv.menu_open());
+    assert_eq!(saved_look(&drv).as_deref(), Some("faded"));
+    drv.keys(look).keys("2").pump(50);
+    assert_eq!(saved_look(&drv).as_deref(), Some("slide"));
+}
+
+#[test]
 fn video_has_no_look() {
     let _one = serial();
     let (mut drv, _) = start(Source::Fake { camera: true }, "look-video");

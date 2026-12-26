@@ -18,6 +18,7 @@ pub mod screen;
 pub mod snapshot;
 pub mod text;
 pub mod theme;
+pub mod toast;
 pub mod wallpaper;
 pub mod widgets;
 

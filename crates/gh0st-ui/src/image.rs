@@ -14,8 +14,9 @@ pub struct Image {
 impl Image {
     /// Decodes a PNG and scales it to fit `size` x `size`, keeping its aspect.
     pub fn load_png(path: &Path, size: u32) -> Result<Image, String> {
-        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        decode(std::io::BufReader::new(file), size).map_err(|e| format!("{}: {e}", path.display()))
+        let mut imgs = load_png_sizes(path, &[size])?;
+        imgs.pop()
+            .ok_or_else(|| format!("{}: no image", path.display()))
     }
 
     /// As [`load_png`](Image::load_png), from PNG bytes in memory: one icon
@@ -51,14 +52,54 @@ impl Image {
     }
 }
 
+/// As [`Image::load_png`] for each of `sizes`, from one decode. Not on
+/// `Image`, which the SDK promises.
+pub fn load_png_sizes(path: &Path, sizes: &[u32]) -> Result<Vec<Image>, String> {
+    let at = |e: String| format!("{}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| at(e.to_string()))?;
+    let (rgba, w, h) = decode_rgba(std::io::BufReader::new(file)).map_err(at)?;
+    Ok(sizes.iter().map(|&s| scale_rgba(&rgba, w, h, s)).collect())
+}
+
 fn decode<R: std::io::BufRead + std::io::Seek>(r: R, size: u32) -> Result<Image, String> {
-    let mut dec = png::Decoder::new(r);
+    let (rgba, w, h) = decode_rgba(r)?;
+    Ok(scale_rgba(&rgba, w, h, size))
+}
+
+/// Decodes a PNG to straight RGBA. Bounded, so a hostile file costs no more
+/// than a big one: an app's icon is any file it names.
+fn decode_rgba<R: std::io::BufRead + std::io::Seek>(
+    r: R,
+) -> Result<(Vec<[u8; 4]>, u32, u32), String> {
+    let limits = png::Limits {
+        bytes: (SHRINK_PIXELS * 8) as usize,
+    };
+    let mut dec = png::Decoder::new_with_limits(r, limits);
     dec.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = dec.read_info().map_err(|e| e.to_string())?;
+    let (w, h) = reader.info().size();
+    if w as u64 * h as u64 > SHRINK_PIXELS {
+        return Err(format!("{w}x{h} is too big"));
+    }
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    let rgba = to_rgba(&buf[..info.buffer_size()], info.color_type);
-    Ok(scale_rgba(&rgba, info.width, info.height, size))
+    let px = buf.get(..info.buffer_size()).ok_or("short frame")?;
+    let rgba = to_rgba(px, info.color_type);
+    if rgba.len() != (info.width as usize) * (info.height as usize) {
+        return Err("short frame".into());
+    }
+    Ok((rgba, info.width, info.height))
+}
+
+/// Whether `path` starts as a PNG of a size [`Image::load_png`] takes, read
+/// from its header alone.
+pub fn png_file_ok(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 24];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head));
+    read.is_ok()
+        && png_size(&head)
+            .is_some_and(|(w, h)| w > 0 && h > 0 && w as u64 * h as u64 <= SHRINK_PIXELS)
 }
 
 fn to_rgba(buf: &[u8], ct: png::ColorType) -> Vec<[u8; 4]> {
@@ -154,21 +195,8 @@ pub fn shrink_png(bytes: &[u8], size: u32) -> Result<Vec<u8>, String> {
     if w == 0 || h == 0 || w as u64 * h as u64 > SHRINK_PIXELS {
         return Err(format!("{w}x{h} is too big"));
     }
-    let limits = png::Limits {
-        bytes: (SHRINK_PIXELS * 8) as usize,
-    };
-    let mut dec = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits);
-    dec.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = dec.read_info().map_err(|e| e.to_string())?;
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    let px = buf.get(..info.buffer_size()).ok_or("short frame")?;
-    let rgba = to_rgba(px, info.color_type);
-    if rgba.len() != (info.width as usize) * (info.height as usize) {
-        return Err("short frame".into());
-    }
-    drop(buf);
-    let (dw, dh, out) = box_rgba(&rgba, info.width, info.height, size);
+    let (rgba, w, h) = decode_rgba(std::io::Cursor::new(bytes))?;
+    let (dw, dh, out) = box_rgba(&rgba, w, h, size);
     let mut png = Vec::new();
     let mut enc = png::Encoder::new(&mut png, dw, dh);
     enc.set_color(png::ColorType::Rgba);
@@ -206,6 +234,31 @@ mod round_tests {
         assert_eq!((img.w, img.h), (48, 24));
         assert_eq!(img.alpha[0], 255);
         assert_eq!(img.px[0], rgb(200, 100, 50));
+    }
+
+    #[test]
+    fn one_decode_gives_every_size_and_a_header_read_vets_the_file() {
+        let dir = std::env::temp_dir().join(format!("gh0st-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("good.png");
+        std::fs::write(&good, png_of(100, 50, [10, 20, 30, 255])).unwrap();
+        let imgs = load_png_sizes(&good, &[28, 12]).unwrap();
+        assert_eq!((imgs[0].w, imgs[0].h), (28, 14));
+        assert_eq!((imgs[1].w, imgs[1].h), (12, 6));
+        assert_eq!(Image::load_png(&good, 28).unwrap().px, imgs[0].px);
+        assert!(png_file_ok(&good));
+        let junk = dir.join("junk.png");
+        std::fs::write(&junk, b"not a png at all, longer than a header").unwrap();
+        assert!(!png_file_ok(&junk));
+        assert!(!png_file_ok(&dir.join("missing.png")));
+        let mut huge = png_of(4, 4, [0; 4]);
+        huge[16..20].copy_from_slice(&5000u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&5000u32.to_be_bytes());
+        let huge_path = dir.join("huge.png");
+        std::fs::write(&huge_path, &huge).unwrap();
+        assert!(!png_file_ok(&huge_path));
+        assert!(Image::load_png(&huge_path, 28).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

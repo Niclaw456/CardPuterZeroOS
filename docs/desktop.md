@@ -161,8 +161,9 @@ Left to right:
   window. An app asked to open shows as an outlined button with a timer
   until its window comes (20 s at most).
 - **Status**: where the device's keys go (the keyboard in `accent` while
-  they type on the TV), Bluetooth (dim when off), the network and the
-  battery, as the device's own top bar shows them.
+  they type on the TV), Bluetooth (dim when off), the network (no icon
+  with Wi-Fi off and no cable) and the battery, as the device's own top
+  bar shows them.
 - **The clock**: a click shows the date.
 - **Power**: Lock, which locks the device and with it the TV, and Stop
   desktop.

@@ -39,6 +39,7 @@ fn top<'a>(icon: &'a str, title: &'a str) -> Status<'a> {
         net: Net::Wifi(3),
         bluetooth: false,
         tools: false,
+        root: false,
         notices: 0,
     }
 }
@@ -397,6 +398,7 @@ fn top_b(t: &Theme) -> Canvas {
     };
     let tools = Status {
         tools: true,
+        root: true,
         ..top("crosshair", "Scanner")
     };
     top_rows(
@@ -406,7 +408,7 @@ fn top_b(t: &Theme) -> Canvas {
             ("Overflow: parent, Bluetooth, title", over),
             ("Battery at 4%, no network", low),
             ("Battery at 15%", warn),
-            ("A Network tool runs", tools),
+            ("A Network tool and a root command run", tools),
         ],
     )
 }
@@ -848,10 +850,15 @@ fn toasts(t: &Theme) -> Canvas {
         (Tone::Ok, "Saved to Screenshots"),
         (Tone::Info, "Hold to erase"),
         (Tone::Warning, "Battery at 15%"),
-        (Tone::Critical, "Couldn't join Office-5G"),
+        (
+            Tone::Critical,
+            "Couldn't join Office-5G: the password is wrong",
+        ),
     ];
-    for (i, (k, s)) in items.into_iter().enumerate() {
-        widgets::toast(&mut c, t, 48 + i as i32 * 26, k, s, None);
+    let mut foot = 24;
+    for (k, s) in items {
+        foot += 26 + t.m.tight_h * (widgets::toast_lines(t, s).len() as i32 - 1);
+        widgets::toast(&mut c, t, foot, k, s, None);
     }
     c
 }

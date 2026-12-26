@@ -71,6 +71,8 @@ const SEEK_MS: u64 = 10_000;
 const SLIDE_MS: u64 = 4000;
 /// The grid: columns, and rows on screen.
 const SPEEDS: [u16; 6] = [50, 75, 100, 125, 150, 200];
+/// The Sort row's values, in order.
+const SORTS: [Sort; 2] = [Sort::Newest, Sort::Name];
 /// Times the helper is started again with no answer between: one that
 /// dies whatever it is asked would otherwise start for ever.
 const RESTARTS: u32 = 3;
@@ -1474,6 +1476,11 @@ fn cover_side(m: &Metrics) -> i32 {
     m.height - m.bar_h - m.hint_h - 2 * m.margin_v
 }
 
+/// A sound or subtitle track's word: track `n`, from 0, of `of`.
+fn track_word(n: u32, of: u32) -> String {
+    format!("{} of {of}", n + 1)
+}
+
 fn speed_word(p: u16) -> String {
     match p {
         100 => "Normal".into(),
@@ -2142,7 +2149,11 @@ impl Page for Media {
             View::Grid => {
                 c.arrows([LEFT, RIGHT, UP, DOWN], ["Left", "Right", "Up", "Down"]);
                 c.add(Command::action(OPEN, "Open").keys("Enter").keys_only());
-                c.add(Command::choice(SORT, "Sort", self.sort.word()).keys("s"));
+                c.add(
+                    Command::choice(SORT, "Sort", self.sort.word())
+                        .options(SORTS.map(Sort::word))
+                        .keys("s"),
+                );
                 c.add(Command::action(SLIDES, "Slideshow").keys("p"));
             }
             View::Viewer => {
@@ -2208,7 +2219,6 @@ impl Page for Media {
     }
 
     fn command(&mut self, id: u32, step: Step, cx: &mut Cx) {
-        let fwd = !matches!(step, Step::Prev);
         match (self.view, id) {
             (_, OPEN_FILE) => self.open_file(cx),
             (_, CHOOSE_FOLDER) => self.choose_folder(cx),
@@ -2225,11 +2235,15 @@ impl Page for Media {
             }
             (View::Grid, OPEN) => self.open(cx),
             (View::Grid, SORT) => {
-                self.sort = if self.sort == Sort::Newest {
-                    Sort::Name
-                } else {
-                    Sort::Newest
+                let sort = match step {
+                    Step::Nth(k) => SORTS[k.min(SORTS.len() - 1)],
+                    _ if self.sort == Sort::Newest => Sort::Name,
+                    _ => Sort::Newest,
                 };
+                if sort == self.sort {
+                    return;
+                }
+                self.sort = sort;
                 let at = self.entry().map(|e| e.path.clone());
                 self.open_dir(self.dir.clone(), 0, cx);
                 if let Some(i) = at.and_then(|p| self.entries.iter().position(|e| e.path == p)) {
@@ -2314,16 +2328,16 @@ impl Page for Media {
             }
             (_, SPEED) => {
                 if let Some(p) = &mut self.play {
-                    p.speed = if fwd {
-                        (p.speed + 1).min(SPEEDS.len() - 1)
-                    } else {
-                        p.speed.saturating_sub(1)
+                    p.speed = match step {
+                        Step::Nth(k) => k.min(SPEEDS.len() - 1),
+                        Step::Prev => p.speed.saturating_sub(1),
+                        _ => (p.speed + 1).min(SPEEDS.len() - 1),
                     };
                     let s = SPEEDS[p.speed];
                     self.send(&Cmd::Speed(s));
                 }
             }
-            (_, AUDIO | SUBS) => self.tracks(id, fwd),
+            (_, AUDIO | SUBS) => self.tracks(id, step),
             (_, MARK_A) => {
                 if let Some(p) = &mut self.play {
                     p.mark = Some(p.bar.pos_ms);
@@ -2378,17 +2392,19 @@ impl Media {
         };
         let info = self.infos.get(&p.path);
         c.group("Playing");
-        c.add(Command::choice(SPEED, "Speed", speed_word(SPEEDS[p.speed])));
+        c.add(
+            Command::choice(SPEED, "Speed", speed_word(SPEEDS[p.speed]))
+                .options(SPEEDS.map(speed_word)),
+        );
         if let Some(i) = info.filter(|i| i.audio > 1) {
-            let a = format!("{} of {}", p.audio.unwrap_or(0) + 1, i.audio);
-            c.add(Command::choice(AUDIO, "Sound track", a));
+            let a = track_word(p.audio.unwrap_or(0), i.audio);
+            let all = (0..i.audio).map(|n| track_word(n, i.audio));
+            c.add(Command::choice(AUDIO, "Sound track", a).options(all));
         }
         if let Some(i) = info.filter(|i| i.subs > 0) {
-            let s = match p.subs {
-                None => "Off".to_string(),
-                Some(n) => format!("{} of {}", n + 1, i.subs),
-            };
-            c.add(Command::choice(SUBS, "Subtitles", s));
+            let word = |s: Option<u32>| s.map_or("Off".to_string(), |n| track_word(n, i.subs));
+            let all = std::iter::once(None).chain((0..i.subs).map(Some)).map(word);
+            c.add(Command::choice(SUBS, "Subtitles", word(p.subs)).options(all));
         }
         if p.mark.is_some() {
             c.add(Command::action(MARK_B, "Repeat to here").keys("b"));
@@ -2407,31 +2423,26 @@ impl Media {
         }
     }
 
-    /// Steps the sound or subtitle track; the helper opens it again there.
-    fn tracks(&mut self, id: u32, fwd: bool) {
+    /// Steps or picks the sound or subtitle track; the helper opens it
+    /// again there.
+    fn tracks(&mut self, id: u32, step: Step) {
         let Some(p) = &mut self.play else {
             return;
         };
         let Some(info) = self.infos.get(&p.path) else {
             return;
         };
+        let to = |i: u32, n: u32| match step {
+            Step::Nth(k) => u32::try_from(k).unwrap_or(u32::MAX).min(n - 1),
+            Step::Prev => (i + n - 1) % n,
+            _ => (i + 1) % n,
+        };
         if id == AUDIO && info.audio > 1 {
-            let n = p.audio.unwrap_or(0);
-            p.audio = Some(if fwd {
-                (n + 1) % info.audio
-            } else {
-                (n + info.audio - 1) % info.audio
-            });
+            p.audio = Some(to(p.audio.unwrap_or(0), info.audio));
         } else if id == SUBS && info.subs > 0 {
             // Off, then each track, round.
-            let all = info.subs + 1;
             let at = p.subs.map_or(0, |s| s + 1);
-            let next = if fwd {
-                (at + 1) % all
-            } else {
-                (at + all - 1) % all
-            };
-            p.subs = next.checked_sub(1);
+            p.subs = to(at, info.subs + 1).checked_sub(1);
         }
         let cmd = Cmd::Tracks {
             audio: p.audio.map_or(-1, |a| a as i32),

@@ -85,6 +85,14 @@ HID over GATT through BlueZ, on the system bus as the user. No root.
 - A computer comes back by itself when the keyboard advertises. A phone
   waits for a tap on the keyboard in its Bluetooth settings, and the
   waiting screen says so.
+- A phone remembers where the keyboard's services sit. They can move when
+  BlueZ restarts, and a phone that misses the notice connects but never asks
+  for keys. The app gives a paired host 10 seconds to ask. Then it registers
+  its services again, and the phone reads them afresh. If that isn't enough
+  in 10 seconds more, it lets the host go and advertises for it to come
+  back, and registers once more if it must. Then it stops trying.
+- BlueZ keeps a host's request while it is away and doesn't repeat it, so
+  the app remembers which hosts have asked.
 - An iPhone uses the mouse only with AssistiveTouch on.
 - One host types at a time. Picking another lets go of the first.
 - Devices paired in Settings, such as headphones, are not hosts: the app

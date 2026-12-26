@@ -304,7 +304,8 @@
     "include": [
       "kali-archive-keyring",
       "kali-linux-core",
-      "ca-certificates"
+      "ca-certificates",
+      "whiptail"
     ],
     "keyring": {
       "url": "https://http.kali.org/kali/pool/main/k/kali-archive-keyring/kali-archive-keyring_2025.3_all.deb",

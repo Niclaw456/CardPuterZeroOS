@@ -151,6 +151,22 @@ fn typing_wakes_nothing_while_idle() {
 }
 
 #[test]
+fn a_host_that_never_asks_for_keys_gets_a_nudge() {
+    let mut bt = FakeBt::new().host(PC, "Host", "computer", true);
+    bt.unheard = true;
+    let log = bt.log.clone();
+    let cable = Box::new(FakeCable::new(UsbState::Off));
+    let mut d = Driver::new(App::with(Box::new(bt), cable, dir("unheard")));
+    d.wait(9_000);
+    assert_eq!(log.borrow().nudges, 0, "a phone takes a few seconds");
+    d.wait(2_000);
+    assert_eq!(log.borrow().nudges, 1);
+    let wakes = d.idle_wakes(120_000);
+    assert_eq!(log.borrow().nudges, 1);
+    assert!(wakes <= 3, "the timer ran once: {wakes}");
+}
+
+#[test]
 fn the_mouse_moves_only_while_held() {
     let (mut d, log) = session("mouse", PC, MOUSE);
     d.keys("down c").wait(200).keys("up c");
@@ -344,6 +360,23 @@ fn the_usb_cable_has_a_system_too() {
         [(mods::LGUI, key::C)],
         "Alt is Cmd on a Mac over USB"
     );
+}
+
+#[test]
+fn enter_on_system_lists_every_system() {
+    let cable = FakeCable::new(UsbState::Connected);
+    let log = cable.log.clone();
+    let app = App::with(Box::new(FakeBt::new()), Box::new(cable), dir("usb-pick"));
+    let mut d = Driver::new(app);
+    // The USB row, its settings, System on to Linux, then Enter lists
+    // them: 2 is macOS.
+    d.wait(50)
+        .keys("e")
+        .wait(50)
+        .keys("x\nc\nc\nenter\n2\nf\nenter")
+        .wait(50);
+    d.keys("alt+c");
+    assert_eq!(pressed(&log), [(mods::LGUI, key::C)], "macOS picked");
 }
 
 static SWITCHED: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());

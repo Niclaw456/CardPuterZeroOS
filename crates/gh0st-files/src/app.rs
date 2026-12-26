@@ -44,6 +44,8 @@ const CMD_OPEN_WITH: u32 = 24;
 const CMD_TYPE: u32 = 25;
 const CMD_ROOT: u32 = 26;
 const CMD_EJECT: u32 = 27;
+/// A pick from the server form's Type list.
+const CMD_PROTO: u32 = 28;
 
 // Dialogs.
 const ASK_DELETE: u32 = 3;
@@ -328,6 +330,19 @@ struct ServerForm {
     /// Which saved server this edits.
     editing: Option<usize>,
     list: List,
+}
+
+impl ServerForm {
+    /// The port and folder follow the type while they are its defaults.
+    fn set_proto(&mut self, p: Proto) {
+        if self.s.port == self.s.proto.port() {
+            self.s.port = p.port();
+        }
+        if self.s.path == self.s.proto.start() {
+            self.s.path = p.start().into();
+        }
+        self.s.proto = p;
+    }
 }
 
 enum View {
@@ -722,7 +737,10 @@ impl Files {
             );
         }
         c.group("View");
-        c.add(Command::choice(CMD_SORT, "Sort by", self.sort.word()));
+        c.add(
+            Command::choice(CMD_SORT, "Sort by", self.sort.word())
+                .options(Sort::ALL.map(Sort::word)),
+        );
         c.add(Command::toggle(CMD_HIDDEN, "Hidden files", self.hidden));
     }
 
@@ -2361,23 +2379,20 @@ impl Files {
             return;
         }
         let row = match f.list.key(key) {
-            Some(Action::Open(i)) => (i, 1),
+            Some(Action::Open(i)) => (i, 0),
             Some(Action::Change(i, d)) => (i, d),
             _ => return,
         };
         match row {
+            (0, 0) => {
+                let words = Proto::ALL.map(Proto::word);
+                let at = Proto::ALL.iter().position(|p| *p == f.s.proto);
+                cx.choose(CMD_PROTO, "Type", &words, at);
+            }
             (0, d) => {
                 let all = Proto::ALL;
                 let i = all.iter().position(|p| *p == f.s.proto).unwrap_or(0);
-                let default_port = f.s.port == f.s.proto.port();
-                let default_path = f.s.path == f.s.proto.start();
-                f.s.proto = all[gh0st_app::cycle(i, d, all.len())];
-                if default_port {
-                    f.s.port = f.s.proto.port();
-                }
-                if default_path {
-                    f.s.path = f.s.proto.start().into();
-                }
+                f.set_proto(all[gh0st_app::cycle(i, d, all.len())]);
             }
             (1, _) => cx.ask(
                 ASK_ADDRESS,
@@ -3261,7 +3276,10 @@ impl Page for Files {
         c.add(Command::action(CMD_CLEAR, "Clear the clipboard").enabled(self.clip.is_some()));
         c.add(Command::action(CMD_SAME, "Same folder on both sides").enabled(browse));
         c.group("View");
-        c.add(Command::choice(CMD_SORT, "Sort by", self.sort.word()));
+        c.add(
+            Command::choice(CMD_SORT, "Sort by", self.sort.word())
+                .options(Sort::ALL.map(Sort::word)),
+        );
         c.add(Command::toggle(CMD_HIDDEN, "Hidden files", self.hidden));
         // Not while a clash waits for its answer: that page must stay.
         let free = !matches!(self.view, View::Conflict { .. });
@@ -3293,6 +3311,14 @@ impl Page for Files {
             }
             CMD_OPEN_WITH => self.open_with(cx),
             CMD_TYPE => self.show_filters(),
+            CMD_PROTO => {
+                if let (View::Server(f), Step::Nth(n)) = (&mut self.view, step)
+                    && let Some(&p) = Proto::ALL.get(n)
+                {
+                    f.set_proto(p);
+                    self.retitle();
+                }
+            }
             CMD_MARK => self.mark(),
             CMD_ALL => self.mark_all(),
             CMD_FIND => {
@@ -3333,8 +3359,18 @@ impl Page for Files {
             CMD_SORT => {
                 let all = Sort::ALL;
                 let i = all.iter().position(|s| *s == self.sort).unwrap_or(0);
-                let d = if step == Step::Prev { -1 } else { 1 };
-                self.sort = all[gh0st_app::cycle(i, d, all.len())];
+                let to = match step {
+                    Step::Nth(n) => n,
+                    Step::Prev => gh0st_app::cycle(i, -1, all.len()),
+                    _ => gh0st_app::cycle(i, 1, all.len()),
+                };
+                let Some(&sort) = all.get(to) else {
+                    return;
+                };
+                if sort == self.sort {
+                    return;
+                }
+                self.sort = sort;
                 cx.settings()
                     .set_str(KEY_SORT, &self.sort.word().to_lowercase());
                 self.resort();

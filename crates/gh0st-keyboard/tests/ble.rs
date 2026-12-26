@@ -241,6 +241,80 @@ fn a_host_connects_listens_and_gets_reports() {
 }
 
 #[test]
+fn a_host_that_never_asks_is_nudged_three_times() {
+    let (mut ble, mut fake) = ready();
+    assert!(!ble.unheard(), "nobody is connected");
+    let offer = [
+        format!("UnregisterApplication {ADAPTER}"),
+        format!("RegisterApplication {ADAPTER}"),
+    ];
+    fake.device(PHONE, vec![("Connected", Value::Bool(true))]);
+    pump(&mut ble, &mut fake);
+    // The battery alone is what a phone with a stale map asks for.
+    fake.call(gatt::LEVEL, CHAR, "StartNotify", vec![]);
+    pump(&mut ble, &mut fake);
+    assert!(ble.unheard());
+    fake.log.clear();
+    ble.nudge();
+    let events = pump(&mut ble, &mut fake);
+    assert!(events.contains(&Event::Ready), "{events:?}");
+    assert_eq!(fake.log, offer, "the services go down and up");
+    assert!(ble.unheard());
+    fake.log.clear();
+    ble.nudge();
+    pump(&mut ble, &mut fake);
+    assert_eq!(fake.calls("Disconnect"), [PHONE]);
+    assert_eq!(fake.calls("RegisterAdvertisement").len(), 1, "to come back");
+    assert!(!ble.unheard(), "nobody is connected");
+    fake.device(PHONE, vec![("Connected", Value::Bool(true))]);
+    pump(&mut ble, &mut fake);
+    assert!(ble.unheard());
+    fake.log.clear();
+    ble.nudge();
+    pump(&mut ble, &mut fake);
+    assert_eq!(fake.log, offer);
+    assert!(!ble.unheard(), "no further");
+    // It leaves and comes back by itself: that starts afresh.
+    fake.device(PHONE, vec![("Connected", Value::Bool(false))]);
+    fake.device(PHONE, vec![("Connected", Value::Bool(true))]);
+    pump(&mut ble, &mut fake);
+    assert!(ble.unheard());
+}
+
+#[test]
+fn a_host_that_asked_once_is_heard_when_it_comes_back() {
+    let (mut ble, mut fake) = ready();
+    fake.device(PHONE, vec![("Connected", Value::Bool(true))]);
+    fake.call(gatt::KEYBOARD, CHAR, "StartNotify", vec![]);
+    pump(&mut ble, &mut fake);
+    assert!(!ble.unheard());
+    // BlueZ kept the subscription and doesn't call StartNotify again.
+    fake.device(PHONE, vec![("Connected", Value::Bool(false))]);
+    fake.device(PHONE, vec![("Connected", Value::Bool(true))]);
+    pump(&mut ble, &mut fake);
+    assert!(!ble.unheard());
+    // Unpaired and paired again, it starts afresh.
+    fake.device(PHONE, vec![("Paired", Value::Bool(false))]);
+    pump(&mut ble, &mut fake);
+    assert!(!ble.unheard(), "not while it has no bond");
+    fake.device(PHONE, vec![("Paired", Value::Bool(true))]);
+    pump(&mut ble, &mut fake);
+    assert!(ble.unheard());
+}
+
+#[test]
+fn pairing_is_left_alone() {
+    let (mut ble, mut fake) = ready();
+    ble.pair(true);
+    fake.device(PHONE, vec![("Connected", Value::Bool(true))]);
+    pump(&mut ble, &mut fake);
+    assert!(!ble.unheard());
+    ble.pair(false);
+    pump(&mut ble, &mut fake);
+    assert!(ble.unheard());
+}
+
+#[test]
 fn the_host_sets_the_lights_and_the_protocol() {
     let (mut ble, mut fake) = ready();
     let q = fake.call(

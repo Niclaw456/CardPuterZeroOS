@@ -29,6 +29,9 @@ pub const USB_SYSTEM: &str = "keyboard.usb_system";
 /// Shows typed characters on the typing screen, or dots.
 pub const SHOW_TYPED: &str = "keyboard.show_typed";
 
+/// How long a connected host has to ask for keys. A phone takes up to 5 s.
+const UNHEARD_MS: u64 = 10_000;
+
 /// Where keys go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -519,6 +522,8 @@ pub struct App {
     opening: Option<(Option<Target>, Open)>,
     /// Runs only while USB reports wait for the host.
     usb_tick: Option<Timer>,
+    /// Runs while a connected host hasn't asked for keys.
+    unheard: Option<Timer>,
 }
 
 impl App {
@@ -531,6 +536,7 @@ impl App {
             real: true,
             opening: None,
             usb_tick: None,
+            unheard: None,
         }
     }
 
@@ -548,6 +554,7 @@ impl App {
             real: false,
             opening: None,
             usb_tick: None,
+            unheard: None,
         }
     }
 
@@ -605,7 +612,8 @@ impl App {
 
     /// Joins every link fd to the loop, and drops the ones gone. Also
     /// hands a new helper to the SDK, runs the USB queue's timer only
-    /// while reports wait, and keeps Fn+Q, W and E only while a computer
+    /// while reports wait and the unheard one only for a host that hasn't
+    /// asked for keys, and keeps Fn+Q, W and E only while a computer
     /// takes them: else they play the device's own music.
     fn sync_watches(&mut self, cx: &mut Cx) {
         cx.takes_media_keys(self.s.live());
@@ -617,6 +625,15 @@ impl App {
             (false, Some(t)) => {
                 cx.cancel(t);
                 self.usb_tick = None;
+            }
+            _ => {}
+        }
+        let unheard = self.s.bt.as_ref().is_some_and(|b| b.unheard());
+        match (unheard, self.unheard) {
+            (true, None) => self.unheard = Some(cx.after(UNHEARD_MS)),
+            (false, Some(t)) => {
+                cx.cancel(t);
+                self.unheard = None;
             }
             _ => {}
         }
@@ -856,6 +873,14 @@ impl Page for App {
     fn timer(&mut self, timer: Timer, cx: &mut Cx) {
         if self.usb_tick == Some(timer) {
             self.s.usb.tick();
+            self.sync_watches(cx);
+            return;
+        }
+        if self.unheard == Some(timer) {
+            self.unheard = None;
+            if let Some(bt) = &mut self.s.bt {
+                bt.nudge();
+            }
             self.sync_watches(cx);
             return;
         }

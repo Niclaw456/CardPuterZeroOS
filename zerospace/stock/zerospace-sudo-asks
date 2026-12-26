@@ -1,0 +1,30 @@
+#!/bin/sh
+# Makes every sudo ask for the password, the user's own in SSH and the
+# Terminal too, as on Gh0st OS. "off" takes it away again.
+set -eu
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+dst=/etc/sudoers.d/zzzz-gh0st
+case "${1:-on}" in
+on)
+    src=/usr/share/gh0st/sudoers/zzzz-gh0st
+    tmp=/etc/sudoers.d/.zzzz-gh0st.new
+    install -m 0440 -o root -g root "$src" "$tmp"
+    # Only if visudo takes it, so sudo never breaks.
+    if visudo -cf "$tmp" >/dev/null 2>&1; then
+        mv -f "$tmp" "$dst"
+        echo "sudo now asks for your password."
+    else
+        rm -f "$tmp"
+        echo "visudo refused the file: nothing changed." >&2
+        exit 1
+    fi
+    ;;
+off)
+    rm -f "$dst"
+    echo "sudo is back as it was."
+    ;;
+*)
+    echo "usage: zerospace-sudo-asks [on|off]" >&2
+    exit 2
+    ;;
+esac

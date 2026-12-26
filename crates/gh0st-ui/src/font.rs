@@ -77,7 +77,7 @@ impl BakedFont {
     }
 
     /// Advance of one char in 1/64 px.
-    fn advance(&self, ch: char) -> u32 {
+    pub(crate) fn advance(&self, ch: char) -> u32 {
         match self.find(ch as u32) {
             Some(g) => g.adv as u32,
             None => fallback::advance(ch, self.em).unwrap_or(self.tofu_advance()),

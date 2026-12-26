@@ -218,6 +218,7 @@ fn bar_slot(n: usize, dock: usize) -> (i32, i32) {
         net: Net::None,
         bluetooth: false,
         tools: false,
+        root: false,
         notices: 0,
     };
     let (r, _) = widgets::status_spots(&t, &s)
@@ -273,7 +274,8 @@ fn a_click_on_a_side_card_of_the_row_opens_it_though_the_row_centres_it() {
 fn choosing_home_sort_saves_the_preference() {
     let s = Sim::new("homesort");
     s.app("a", "Alpha", "", "", &["exit".into()]);
-    s.run("wait 600\n8\nwait 100\ndown down\nup down\ndown down\nup down\ndown down\nup down\nenter\nwait 200\n");
+    // Down to Sort; Enter lists all three, and 2 picks Name.
+    s.run("wait 600\n8\nwait 100\ndown down\nup down\ndown down\nup down\ndown down\nup down\nenter\nwait 100\n2\nwait 200\n");
     let config =
         std::fs::read_to_string(s.dir.join("home/.config/cardputerzero/config.json")).unwrap();
     assert!(config.contains("\"home_sort\": \"name\""), "{config}");
@@ -530,6 +532,7 @@ fn bell(t: &gh0st_ui::theme::Theme) -> (i32, i32) {
         net: Net::None,
         bluetooth: false,
         tools: false,
+        root: false,
         notices: 1,
     };
     let (r, _) = widgets::status_spots(t, &status)
@@ -637,10 +640,14 @@ fn the_right_button_opens_home_s_menu_as_8_does_and_a_row_click_runs_it() {
     let s = many("rmenu", 3);
     let t = theme();
     let (x, y) = tile(1);
-    // The menu fills the body, as key 8 opens it. The third row is Layout.
+    // The menu fills the body, as key 8 opens it. The third row is Layout:
+    // a click lists the layouts, under a heading, and one on List picks it.
     let body = gh0st_ui::widgets::body(&t);
     let ly = body.y + 2 * t.m.menu_row_h + t.m.menu_row_h / 2;
-    let keys = format!("wait 600\nrclick {x} {y}\nwait 200\nclick 40 {ly}\nwait 300\n");
+    let list = body.y + 2 + t.m.menu_head_h + t.m.menu_row_h + t.m.menu_row_h / 2;
+    let keys = format!(
+        "wait 600\nrclick {x} {y}\nwait 200\nclick 40 {ly}\nwait 300\nclick 40 {list}\nwait 300\n"
+    );
     let (_, shell) = s.run(&keys);
     assert!(shell.contains(&format!("home menu at {x} {y}")), "{shell}");
     assert!(

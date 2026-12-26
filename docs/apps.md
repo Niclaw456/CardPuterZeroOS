@@ -53,7 +53,9 @@ launcher ships.
 - An app with `Terminal=true` shows only when a terminal is installed.
 - Every app runs in a sandbox and a cgroup of its own, unless the user
   takes it out with their password. Its uid, groups, devices and home
-  stay; secrets and other apps don't (`isolation.md`). No app gets root.
+  stay; secrets and other apps don't (`isolation.md`). An app's sudo runs
+  as root only after the user's password, never for ours, and never for
+  an app the user blocked.
 
 ## Opening files
 
@@ -216,7 +218,7 @@ App to shell:
 | `media` `1` or `0` | Fn+Q, W and E are the app's own while it is in front, as the Keyboard's for the computer it types into: the shell sends them to no player. A headset's keys still go to the player. Our own apps only; `0`, or the app's end, gives them back |
 | `lock` | Lock the device, as a long Tab does; with an app in front it parks first. Our own apps only: the Desktop's Lock on the TV |
 | `unlock` HEX | A password typed past the panel, as on the Desktop's TV, hex-encoded: the shell checks it as its lock screen does, the try count and waits included, and wipes it. Our own apps only. A wrong one, or one too early, gets `unlock-refused` |
-| `toast` text | A short message above the bottom bar for 1.5 s. Not shown while the device is locked |
+| `toast` text | A short message above the bottom bar for 1.5 s, and 1.2 s more for each line it wraps to. Not shown while the device is locked |
 | `awake` `1` or `0` | Keep the screen on while the app is in front, for a player or a clock. `0` lets it go dark again |
 | `open` name | Bring up app `name` (its desktop file stem, or the program its `Exec` runs). Only the app in front may ask. It pauses, and comes back when `name` closes |
 | `sound` name | Play a system sound: `move`, `select`, `back`, `open`, `close`, `lock`, `unlock`, `error`, `notice`, `warn`, `boot`, `shutter`, `rec-start`, `rec-stop` or `count`. Only the app in front may ask, and only while the user has sounds on (`gh0st.sounds`): the app checks the setting, so a change in Settings counts at once. The shell plays nothing while dark or muted |
@@ -246,7 +248,8 @@ Shell to app:
 - The shell sends without blocking. A message to an app whose queue is
   full is lost.
 - Send with `MSG_NOSIGNAL`. If the shell goes away, keep running.
-- The shell shortens a long toast, and a new one replaces the one showing.
+- A toast shows three lines and rolls to the rest. Past six lines it is cut.
+  A new one replaces the one showing.
 
 ### Chips
 
@@ -352,7 +355,7 @@ of one. The body is `key=value` lines:
 | Key | Holds |
 |---|---|
 | `title` | One line, up to 60 characters. Without it the file is not a notice |
-| `body` | One line under it, up to 120 |
+| `body` | The text under it, up to 1000 characters, on one line of the file. A row shows its start; the selected one shows it all and scrolls |
 | `tone` | `info`, `ok`, `warning` or `critical` |
 | `time` | Seconds since the epoch. The newest shows first |
 | `open` | The app Enter opens, named as `app` is. Empty: the poster |
@@ -489,8 +492,12 @@ the same.
 - An action closes the menu, then acts. A row that opens a page shows a
   chevron.
 - A toggle flips in place on Enter, Z or C. A choice shows `‹ value ›` and
-  steps in place on Z and C; Enter steps forward. The menu stays open and
-  shows the new value, so a setting can be tried and tried again.
+  steps in place on Z and C. The menu stays open and shows the new value,
+  so a setting can be tried and tried again.
+- Enter on a choice lists every value under its name, the one set
+  checked. Up and Down move, Enter or a digit from 1 to 7 picks, Esc or 8
+  goes back to the menu with nothing changed. Home's Layout and Sort, and every choice in
+  Settings, work the same way.
 - A row's key shows in a pill on the right. Pressing it while the menu is
   open picks the row.
 - A row that loses work asks first: the first press shows "Press again".
@@ -577,3 +584,14 @@ the same.
 The shell and stock apps share `~/.config/cardputerzero/config.json`. The
 shell re-reads it after every app exits, so a change an app made takes effect
 on the home screen then.
+
+A program outside the shell asks for a re-read with SIGHUP, which also scans
+the apps again:
+
+```sh
+systemctl --user kill -s HUP --kill-whom=main gh0st
+```
+
+Not `pkill -HUP gh0st`: that name matches our apps and services too, and the
+signal ends them. The lock's keys are in `~/.config/gh0st/settings.json`
+(`isolation.md`), which the shell reads again too.

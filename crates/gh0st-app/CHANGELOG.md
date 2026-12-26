@@ -52,6 +52,14 @@ The first versioned SDK. What lands on `sdk-v1` only adds to it.
   free for an app's own commands. Fn+K is Home, and reaches pages as
   `Key::Other(codes::HOME)`. On Home a field moves its caret to the start
   and a list goes to its first row.
+- 2026-12-11: a choice's full list. `Command::options` gives a choice
+  every value; Enter on its menu row then lists them, the one set checked,
+  where Enter stepped forward. `Cx::choose` opens the same list from a
+  page, for Enter on a `Row::choice`. A pick reaches `command` as
+  `Step::Nth`; Esc changes nothing.
+- 2026-12-23: a toast too long for one line wraps, stays longer, and rolls
+  past three lines. A notice's body holds 1000 characters, where it held
+  120. For drawing of your own: `Metrics::tight_h`.
 
 Other languages, through `libgh0st_app` (`crates/gh0st-app-c`):
 

@@ -14,7 +14,10 @@ use crate::theme::{self, Theme, Tone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Net {
+    /// Wi-Fi is on, and nothing is connected.
     None,
+    /// Wi-Fi is off and there is no cable: no icon.
+    Off,
     /// Signal 0-4 bars.
     Wifi(u8),
     Ethernet,
@@ -85,6 +88,9 @@ pub struct Status<'a> {
     /// A Network tool runs with the network caps: a radar, so it is
     /// never on unseen.
     pub tools: bool,
+    /// A command runs as root for an app, after the password: a skull, so
+    /// it is never on unseen.
+    pub root: bool,
     /// Notifications waiting: a bell and the count. 0 draws nothing.
     pub notices: u8,
 }
@@ -251,6 +257,7 @@ fn draw_status(
             icon::draw(c, "radio-tower", IconSize::Tiny, x, inner.y + 2, t.c.fg);
             x -= 8;
         }
+        Net::Off => {}
     }
     if s.tools {
         x -= 12;
@@ -261,6 +268,18 @@ fn draw_status(
             x,
             inner.y + 2,
             t.c.tone(Tone::Warning),
+        );
+        x -= 8;
+    }
+    if s.root {
+        x -= 12;
+        icon::draw(
+            c,
+            "skull",
+            IconSize::Tiny,
+            x,
+            inner.y + 2,
+            t.c.tone(Tone::Critical),
         );
         x -= 8;
     }
@@ -1246,7 +1265,7 @@ pub fn notice_toast(
     let w = (8 + s + 5 + aw + 6 + tw + 10).min(t.m.width - 2 * t.m.margin);
     let h = t.m.toast_h;
     let r = Rect::new((t.m.width - w) / 2, bottom - h - 4, w, h);
-    lifted(c, t, r, t.m.radius_large);
+    floating(c, t, r);
     slot_visual(c, t, Rect::new(r.x + 8, r.y + (h - s) / 2, s, s), visual);
     let x = r.x + 8 + s + 5;
     let x = text_in(
@@ -1509,6 +1528,71 @@ pub fn marked_row(c: &mut Canvas, t: &Theme, r: Rect) {
 /// A selected menu row: an accent wash, as the menu is itself a surface.
 fn menu_selection(c: &mut Canvas, t: &Theme, r: Rect) {
     c.round_rect(r, t.m.radius, mix(t.c.surface, t.c.accent, 70));
+}
+
+/// A choice's full list, where a menu draws: what Enter on a `‹ value ›`
+/// row opens.
+pub struct PickList<'a> {
+    pub title: &'a str,
+    pub options: &'a [String],
+    pub sel: usize,
+    /// The one set, checked.
+    pub current: Option<usize>,
+    /// The first row shown last time, so the list doesn't jump.
+    pub first: usize,
+}
+
+/// Draws `p` over `panel`: the title as a heading, then the options, each
+/// with its digit up to 7, as 8 is the menu's key. Returns the first row shown, and each shown
+/// row's index and rect for a pointer.
+pub fn pick_list(
+    c: &mut Canvas,
+    t: &Theme,
+    panel: Rect,
+    p: &PickList,
+    slide: Option<&Marquee>,
+) -> (usize, Vec<(usize, Rect)>) {
+    c.set_clip(panel);
+    c.fill(panel, t.c.bg);
+    let x = panel.x + t.m.margin;
+    let w = panel.w - 2 * t.m.margin - t.m.scrollbar_w;
+    let (top, h) = (panel.y + 2, panel.h - 4);
+    let head = t.m.menu_head_h;
+    section(c, t, Rect::new(x, top + 2, w, head - 2), p.title);
+    let row_h = t.m.menu_row_h.max(1);
+    let fit = ((h - head) / row_h).max(1) as usize;
+    let n = p.options.len();
+    let mut first = p.first.min(p.sel);
+    if p.sel >= first + fit {
+        first = p.sel + 1 - fit;
+    }
+    first = first.min(n.saturating_sub(fit));
+    let keys_w = pills_w(t, "7");
+    let mut rows = Vec::new();
+    let mut y = top + head;
+    for (i, label) in p.options.iter().enumerate().skip(first).take(fit) {
+        let r = Rect::new(x, y, w, row_h);
+        let row = Row {
+            icon: None,
+            tint: t.c.accent,
+            label,
+            trailing: match p.current == Some(i) {
+                true => Trailing::Check,
+                false => Trailing::None,
+            },
+        };
+        let keys = if i < 7 {
+            (i + 1).to_string()
+        } else {
+            String::new()
+        };
+        menu_row(c, t, r, &row, &keys, keys_w, i == p.sel, false, slide);
+        rows.push((i, r));
+        y += row_h;
+    }
+    let track = Rect::new(x, top + head, w, h - head);
+    scrollbar(c, t, track, first, rows.len(), n);
+    (first, rows)
 }
 
 /// A row of an app menu: a list row with its keys in pills on the right,
@@ -2114,6 +2198,13 @@ fn lifted(c: &mut Canvas, t: &Theme, r: Rect, rad: i32) {
     raised(c, r, rad, t.c.surface, t.m.lift);
 }
 
+/// A toast's ground: a card with the edge a selected row has, so it stands
+/// apart from one of the same colour behind it.
+fn floating(c: &mut Canvas, t: &Theme, r: Rect) {
+    lifted(c, t, r, t.m.radius_large);
+    c.stroke_round_rect(r, t.m.radius_large, t.c.edge());
+}
+
 /// The title's line, placed so its capitals start `card_pad` below the edge.
 fn card_head(t: &Theme, r: Rect) -> Rect {
     let lead = (18 - t.f.body_bold.cap()) / 2;
@@ -2128,9 +2219,35 @@ pub fn card_h(t: &Theme, body_h: i32) -> i32 {
     1 + t.m.card_pad - lead + 18 + t.m.card_gap + body_h + t.m.card_pad + 1
 }
 
-/// A short line in a card that floats above `bottom`, with its tone's icon.
+/// How many lines of a toast show at once.
+pub const TOAST_LINES: usize = 3;
+/// A toast is cut past this many: more belongs in a dialog.
+const TOAST_LINES_MAX: usize = 6;
+/// From a toast's left edge to its text, and from its text to the right.
+const TOAST_LEAD: i32 = 8 + IconSize::Tiny as i32 + 5;
+const TOAST_TAIL: i32 = 10;
+
+/// `text` as a toast sets it: wrapped, and cut where it is too long.
+pub fn toast_lines(t: &Theme, text: &str) -> Vec<String> {
+    let w = t.m.width - 2 * t.m.margin - TOAST_LEAD - TOAST_TAIL;
+    let mut lines = crate::text::fold(t.f.small_bold, text, w);
+    if lines.len() > TOAST_LINES_MAX {
+        lines.truncate(TOAST_LINES_MAX);
+        let last = &mut lines[TOAST_LINES_MAX - 1];
+        while !last.is_empty() && t.f.small_bold.measure(&format!("{last}\u{2026}")) > w {
+            last.pop();
+        }
+        last.truncate(last.trim_end().len());
+        last.push('\u{2026}');
+    }
+    lines
+}
+
+/// A short message in a card that floats above `bottom`, with its tone's
+/// icon. It wraps where one line can't hold it.
 /// `held` fills a bar along its foot, 0 to 100, for a key that must be held.
-/// Returns where it went.
+/// Returns where it went. One that passes by itself is a
+/// [`Toast`](crate::toast::Toast).
 pub fn toast(
     c: &mut Canvas,
     t: &Theme,
@@ -2139,17 +2256,29 @@ pub fn toast(
     text: &str,
     held: Option<u8>,
 ) -> Rect {
+    toast_card(c, t, bottom, tone, &toast_lines(t, text), 0, held)
+}
+
+/// [`toast`] from its `lines`, the first on screen being `top`.
+pub(crate) fn toast_card(
+    c: &mut Canvas,
+    t: &Theme,
+    bottom: i32,
+    tone: Tone,
+    lines: &[String],
+    top: usize,
+    held: Option<u8>,
+) -> Rect {
     let s = IconSize::Tiny as i32;
     let f = t.f.small_bold;
-    let w = (8 + s + 5 + f.measure(text) + 10).min(t.m.width - 2 * t.m.margin);
-    // Too long for one line: two, so nothing that matters is cut.
-    let room = w - (8 + s + 5) - 8;
-    let lines = crate::text::wrap_max(f, text, room, 2);
-    let step = f.cap() + 6;
-    let h = t.m.toast_h + step * (lines.len().max(1) as i32 - 1);
+    // As wide as its widest line, so it keeps its size as it rolls.
+    let widest = lines.iter().map(|l| f.measure(l)).max().unwrap_or(0);
+    let w = (TOAST_LEAD + widest + TOAST_TAIL).min(t.m.width - 2 * t.m.margin);
+    let shown = lines.len().clamp(1, TOAST_LINES) as i32;
+    let h = t.m.toast_h + (shown - 1) * t.m.tight_h;
     let r = Rect::new((t.m.width - w) / 2, bottom - h - 4, w, h);
     let col = t.c.tone(tone);
-    lifted(c, t, r, t.m.radius_large);
+    floating(c, t, r);
     icon::draw(
         c,
         tone.icon(),
@@ -2158,10 +2287,15 @@ pub fn toast(
         r.y + (t.m.toast_h - s) / 2,
         col,
     );
-    let tx = r.x + 8 + s + 5;
-    for (i, line) in lines.iter().enumerate() {
-        let tr = Rect::new(tx, r.y + step * i as i32, r.right() - 8 - tx, t.m.toast_h);
+    let tx = r.x + TOAST_LEAD;
+    for (n, line) in lines.iter().skip(top).take(TOAST_LINES).enumerate() {
+        let y = r.y + n as i32 * t.m.tight_h;
+        let tr = Rect::new(tx, y, r.right() - 8 - tx, t.m.toast_h);
         text_in(c, f, tr, line, t.c.fg);
+    }
+    if lines.len() > TOAST_LINES {
+        let track = Rect::new(r.x, r.y + 3, r.w - 6, r.h - 6);
+        scrollbar(c, t, track, top, TOAST_LINES, lines.len());
     }
     if let Some(pc) = held {
         let bar = Rect::new(r.x + 4, r.bottom() - 4, r.w - 8, 2);
@@ -2954,6 +3088,7 @@ mod tests {
             net: Net::Wifi(3),
             bluetooth: true,
             tools: false,
+            root: false,
             notices: 0,
         };
         status_bar(&mut c, t, &s);
@@ -2981,6 +3116,7 @@ mod tests {
             net: Net::None,
             bluetooth: false,
             tools: false,
+            root: false,
             notices: 3,
         };
         let spots = status_spots(&t, &s);
@@ -3004,6 +3140,43 @@ mod tests {
         // Left to right, apart.
         let slots: Vec<Rect> = spots.iter().skip(1).map(|s| s.0).collect();
         assert!(slots.windows(2).all(|w| w[0].right() <= w[1].x));
+    }
+
+    #[test]
+    fn wifi_off_leaves_no_icon_and_no_gap() {
+        let t = Theme::new(PALETTES[0]);
+        let draw = |net: Net, notices: u8| {
+            let s = Status {
+                dock: &[],
+                front: None,
+                icon: "",
+                title: "",
+                context: "",
+                tabs: &[],
+                front_tab: 0,
+                item: None,
+                clock: "12:00",
+                battery: None,
+                net,
+                bluetooth: false,
+                tools: false,
+                root: false,
+                notices,
+            };
+            let mut c = Canvas::new(t.m.width, t.m.bar_h);
+            status_bar(&mut c, &t, &s);
+            (c, status_spots(&t, &s)[0].0)
+        };
+        let bell = |net| draw(net, 1).1;
+        assert_eq!(bell(Net::Off).x, bell(Net::None).x + 12 + 8, "no gap");
+        // With no bell, nothing from mid-bar to the clock.
+        let clock = t.m.width - t.m.pad - t.f.small_bold.measure("12:00");
+        let inked = |net| {
+            let (c, _) = draw(net, 0);
+            (t.m.width / 2..clock - 1).any(|x| (0..t.m.bar_h - 1).any(|y| c.get(x, y) != t.c.bg))
+        };
+        assert!(inked(Net::None), "on, not connected: struck out");
+        assert!(!inked(Net::Off));
     }
 
     #[test]

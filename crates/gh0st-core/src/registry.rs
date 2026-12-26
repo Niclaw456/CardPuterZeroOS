@@ -9,14 +9,17 @@ use crate::store::{About, App, Flags, is_package, is_sha256};
 use std::collections::HashMap;
 
 pub const REGISTRY: &str = "https://raw.githubusercontent.com/CardputerZero/CardputerZero.github.io/main/generated/registry.json";
-/// M5's copy in China: the same apps, each deb's URL on their mirror there.
+/// M5's copy in China: the same apps, each deb, icon and screenshot on
+/// their mirror there.
 pub const CN_REGISTRY: &str =
     "https://cardputer-zero-repo.oss-cn-shenzhen.aliyuncs.com/packages/cn/registry.json";
 /// Where each kind of URL may point.
 pub const DEB_HOSTS: &[&str] = &["https://github.com/CardputerZero/packages/releases/download/"];
-pub const CN_HOSTS: &[&str] =
-    &["https://cardputer-zero-repo.oss-cn-shenzhen.aliyuncs.com/packages/"];
+pub const CN_HOSTS: &[&str] = &[CN_ROOT];
 pub const ART_HOSTS: &[&str] = &["https://raw.githubusercontent.com/CardputerZero/"];
+/// The folder M5 keeps icons and screenshots in, on GitHub and in China.
+const ART_ROOT: &str = "https://raw.githubusercontent.com/CardputerZero/packages/main/";
+const CN_ROOT: &str = "https://cardputer-zero-repo.oss-cn-shenzhen.aliyuncs.com/packages/";
 
 /// The registry format this build reads.
 const SCHEMA: i64 = 2;
@@ -29,6 +32,24 @@ const CATEGORY_CAP: usize = 30;
 const DESCRIPTION_CAP: usize = 2000;
 /// Longer than any name M5 writes; a junk entry's name is cut to this.
 const DROPPED_NAME_CAP: usize = 60;
+
+/// Where one registry's URLs may point, and the words for a deb elsewhere.
+struct Hosts {
+    deb: &'static [&'static str],
+    art: &'static [&'static str],
+    elsewhere: &'static str,
+}
+
+const GITHUB: Hosts = Hosts {
+    deb: DEB_HOSTS,
+    art: ART_HOSTS,
+    elsewhere: "deb URL not on M5's GitHub release",
+};
+const CHINA: Hosts = Hosts {
+    deb: CN_HOSTS,
+    art: CN_HOSTS,
+    elsewhere: "deb URL not on M5's China mirror",
+};
 
 /// What the registry lists, as the Store reads it.
 #[derive(Debug, Default)]
@@ -58,6 +79,35 @@ impl Listing {
 /// registry this build can't read is an error; a bad China copy only
 /// leaves those URLs out.
 pub fn read(registry: &[u8], cn: Option<&[u8]>) -> Result<Listing, String> {
+    let cn_reg = cn.and_then(json::parse);
+    let cn = cn_reg.as_ref().map(cn_downloads).unwrap_or_default();
+    listing(registry, &GITHUB, &cn)
+}
+
+/// Reads the China copy alone, for a device that can't reach GitHub. Every
+/// URL is China's, the deb's `url` too.
+pub fn read_cn(registry: &[u8]) -> Result<Listing, String> {
+    let mut l = listing(registry, &CHINA, &HashMap::new())?;
+    for a in &mut l.apps {
+        a.cn_url = a.url.clone();
+    }
+    Ok(l)
+}
+
+/// An icon's URL as GitHub has it, to name what is cached from it: the
+/// same icon from China needs no second download.
+pub fn art_key(url: &str) -> String {
+    match url.strip_prefix(CN_ROOT) {
+        Some(rest) => format!("{ART_ROOT}{rest}"),
+        None => url.to_string(),
+    }
+}
+
+fn listing(
+    registry: &[u8],
+    hosts: &Hosts,
+    cn: &HashMap<String, &Value>,
+) -> Result<Listing, String> {
     let reg = json::parse(registry).ok_or("M5's app list isn't valid JSON")?;
     if reg.get("schema_version").and_then(Value::as_int) != Some(SCHEMA) {
         return Err("M5's app list is in a format this version can't read".into());
@@ -68,14 +118,12 @@ pub fn read(registry: &[u8], cn: Option<&[u8]>) -> Result<Listing, String> {
         .iter()
         .filter(|a| a.is_obj())
         .collect();
-    let cn_reg = cn.and_then(json::parse);
-    let cn = cn_reg.as_ref().map(cn_downloads).unwrap_or_default();
-    let mut dropped = screen(&apps);
+    let mut dropped = screen(&apps, hosts);
     let mut out = Listing::default();
     let mut kept = Vec::new();
     for a in &apps {
         let pkg = download(a).and_then(|d| d.str("package")).unwrap_or("?");
-        if usable(a).is_some() || dropped.contains_key(pkg) {
+        if usable(a, hosts).is_some() || dropped.contains_key(pkg) {
             continue;
         }
         match app(a, cn.get(pkg).copied()) {
@@ -87,10 +135,10 @@ pub fn read(registry: &[u8], cn: Option<&[u8]>) -> Result<Listing, String> {
     }
     kept.sort_by(|x, y| x.0.package.cmp(&y.0.package));
     for (app, a) in kept {
-        if let Some(u) = a.str("icon").filter(|u| url_ok(u, ART_HOSTS)) {
+        if let Some(u) = a.str("icon").filter(|u| url_ok(u, hosts.art)) {
             out.icons.push((app.package.clone(), u.to_string()));
         }
-        out.about.push(about(a));
+        out.about.push(about(a, hosts));
         out.apps.push(app);
     }
     out.dropped = dropped.into_iter().collect();
@@ -116,7 +164,7 @@ fn cn_downloads(v: &Value) -> HashMap<String, &Value> {
 }
 
 /// Whether an entry is well formed enough to look at: why not, or None.
-fn usable(a: &Value) -> Option<&'static str> {
+fn usable(a: &Value, hosts: &Hosts) -> Option<&'static str> {
     let Some(d) = download(a) else {
         return Some("no download");
     };
@@ -133,20 +181,20 @@ fn usable(a: &Value) -> Option<&'static str> {
     {
         return Some("bad size");
     }
-    if !d.str("url").is_some_and(|u| url_ok(u, DEB_HOSTS)) {
-        return Some("deb URL not on M5's GitHub release");
+    if !d.str("url").is_some_and(|u| url_ok(u, hosts.deb)) {
+        return Some(hosts.elsewhere);
     }
     None
 }
 
 /// What is wrong before any app is built: package and why. A name listed
 /// twice goes in both places, since neither can be trusted to be it.
-fn screen(apps: &[&Value]) -> HashMap<String, String> {
+fn screen(apps: &[&Value], hosts: &Hosts) -> HashMap<String, String> {
     let mut dropped = HashMap::new();
     let mut seen = std::collections::HashSet::new();
     for a in apps {
         let pkg = download(a).and_then(|d| d.str("package")).unwrap_or("?");
-        if let Some(why) = usable(a) {
+        if let Some(why) = usable(a, hosts) {
             let short: String = pkg.chars().take(DROPPED_NAME_CAP).collect();
             dropped.insert(short, why.to_string());
         } else if !seen.insert(pkg) {
@@ -239,14 +287,14 @@ fn app(a: &Value, cn: Option<&Value>) -> Result<App, String> {
 
 /// The description and up to six screenshots, unpinned: M5 gives no hash
 /// for them.
-fn about(a: &Value) -> About {
+fn about(a: &Value, hosts: &Hosts) -> About {
     let shots = a
         .get("screenshots")
         .map_or(&[][..], Value::as_arr)
         .iter()
         .take(MAX_SHOTS)
         .filter_map(Value::as_str)
-        .filter(|u| url_ok(u, ART_HOSTS))
+        .filter(|u| url_ok(u, hosts.art))
         .map(|u| (crate::store::UNPINNED.to_string(), u.to_string()))
         .collect();
     About {
@@ -514,6 +562,70 @@ mod tests {
         assert_eq!(l.apps.len(), 6);
     }
 
+    /// The fixture as M5's China copy has it: the same entries, every URL
+    /// on the mirror.
+    fn china_fixture() -> String {
+        std::str::from_utf8(FIXTURE)
+            .unwrap()
+            .replace(ART_ROOT, CN_ROOT)
+            .replace(DEB_HOSTS[0], CN_ROOT)
+    }
+
+    #[test]
+    fn the_china_copy_reads_alone() {
+        let gh = read(FIXTURE, None).unwrap();
+        let cn = read_cn(china_fixture().as_bytes()).unwrap();
+        assert_eq!(gh.apps.len(), cn.apps.len());
+        for (g, c) in gh.apps.iter().zip(&cn.apps) {
+            assert!(url_ok(&c.url, CN_HOSTS), "{}", c.url);
+            assert_eq!(c.url, c.cn_url);
+            let same = App {
+                url: g.url.clone(),
+                cn_url: g.cn_url.clone(),
+                ..c.clone()
+            };
+            assert_eq!(*g, same);
+        }
+        assert_eq!(gh.icons.len(), cn.icons.len());
+        for (g, c) in gh.icons.iter().zip(&cn.icons) {
+            assert!(url_ok(&c.1, CN_HOSTS), "{}", c.1);
+            assert_eq!(art_key(&c.1), g.1);
+            assert_eq!(art_key(&g.1), g.1);
+        }
+        for (g, c) in gh.about.iter().zip(&cn.about) {
+            assert_eq!(g.description, c.description);
+            assert_eq!(g.shots.len(), c.shots.len());
+            assert!(c.shots.iter().all(|s| url_ok(&s.1, CN_HOSTS)));
+        }
+    }
+
+    #[test]
+    fn each_source_keeps_to_its_own_hosts() {
+        let l = read_cn(FIXTURE).unwrap();
+        assert!(l.apps.is_empty());
+        assert!(
+            l.dropped
+                .iter()
+                .any(|d| d.1 == "deb URL not on M5's China mirror")
+        );
+        assert!(
+            read(china_fixture().as_bytes(), None)
+                .unwrap()
+                .apps
+                .is_empty()
+        );
+        // GitHub's art in the China copy is left out, its app isn't.
+        let mixed = china_fixture().replace(CN_ROOT, ART_ROOT);
+        let mixed = mixed.replace(
+            &format!("\"url\": \"{ART_ROOT}"),
+            &format!("\"url\": \"{CN_ROOT}"),
+        );
+        let l = read_cn(mixed.as_bytes()).unwrap();
+        assert_eq!(l.apps.len(), 6);
+        assert!(l.icons.is_empty() && l.about.iter().all(|a| a.shots.is_empty()));
+        assert!(read_cn(br#"{"schema_version": 3, "apps": []}"#).is_err());
+    }
+
     #[test]
     fn the_arch_comes_from_the_debs_name() {
         let reg = String::from_utf8(FIXTURE.to_vec())
@@ -591,13 +703,15 @@ mod tests {
             seed ^= seed << 5;
             seed
         };
-        for _ in 0..1000 {
-            let mut m = FIXTURE.to_vec();
+        let china = china_fixture().into_bytes();
+        for round in 0..2000 {
+            let cn = round % 2 == 1;
+            let mut m = if cn { china.clone() } else { FIXTURE.to_vec() };
             for _ in 0..(next() % 4 + 1) {
                 let i = next() as usize % m.len();
                 m[i] = (next() >> 8) as u8;
             }
-            if let Ok(l) = read(&m, None) {
+            if let Ok(l) = if cn { read_cn(&m) } else { read(&m, None) } {
                 let pin = crate::store::Pinned {
                     sha256: "0".repeat(64),
                     size: 1,

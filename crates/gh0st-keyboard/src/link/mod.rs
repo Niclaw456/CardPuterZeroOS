@@ -85,6 +85,10 @@ pub trait Bluetooth {
     /// The host connected now, among those given to `set_hosts`.
     fn connected(&self) -> Option<&str>;
     fn listening(&self) -> bool;
+    /// The connected host has never asked for key reports.
+    fn unheard(&self) -> bool;
+    /// The next try at getting it to ask.
+    fn nudge(&mut self);
     /// BlueZ has answered: the adapter and its power are known.
     fn known(&self) -> bool;
     fn set_hosts(&mut self, paths: Vec<String>);
@@ -126,6 +130,12 @@ impl Bluetooth for ble::Ble {
     }
     fn listening(&self) -> bool {
         ble::Ble::listening(self)
+    }
+    fn unheard(&self) -> bool {
+        ble::Ble::unheard(self)
+    }
+    fn nudge(&mut self) {
+        ble::Ble::nudge(self)
     }
     fn known(&self) -> bool {
         ble::Ble::known(self)

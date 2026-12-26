@@ -10,6 +10,15 @@ use crate::pages::{hosts::icon_of, session::Session};
 use crate::words;
 
 const RENAME: u32 = 1;
+/// A pick from the System list, apart from every other screen's commands.
+const SYSTEM: u32 = 500;
+
+/// The System list, the value set checked.
+fn choose_system(now: System, cx: &mut Cx) {
+    let names = System::ALL.map(System::name);
+    let at = System::ALL.iter().position(|x| *x == now);
+    cx.choose(SYSTEM, words::SYSTEM, &names, at);
+}
 
 pub struct Profile {
     address: String,
@@ -33,12 +42,22 @@ impl Profile {
     }
 
     fn step_system(&mut self, s: &mut Shared, d: i32) {
-        let Some(h) = s.host_mut(&self.address) else {
+        let Some(h) = s.host(&self.address) else {
             return;
         };
         let all = System::ALL;
         let i = all.iter().position(|x| *x == h.system).unwrap_or(0);
-        h.system = all[gh0st_app::cycle(i, d, all.len())];
+        self.set_system(s, all[gh0st_app::cycle(i, d, all.len())]);
+    }
+
+    fn set_system(&mut self, s: &mut Shared, to: System) {
+        let Some(h) = s.host_mut(&self.address) else {
+            return;
+        };
+        if h.system == to {
+            return;
+        }
+        h.system = to;
         h.stay = !h.system.handheld();
         self.icon = icon_of(h.system);
         s.save_hosts();
@@ -112,7 +131,11 @@ impl Screen for Profile {
                     Dialog::text(words::NAME, "name").value(&name).yes("save"),
                 );
             }
-            Some(Action::Open(2)) => self.step_system(s, 1),
+            Some(Action::Open(2)) => {
+                if let Some(h) = s.host(&self.address) {
+                    choose_system(h.system, cx);
+                }
+            }
             Some(Action::Change(2, d)) => self.step_system(s, d),
             Some(Action::Open(3) | Action::Change(3, _)) => {
                 if let Some(h) = s.host_mut(&self.address) {
@@ -128,6 +151,15 @@ impl Screen for Profile {
     fn event(&mut self, s: &mut Shared, _: &crate::link::Event, _: &mut Cx) -> Nav {
         if let Some(new) = s.moved_to(&self.address) {
             self.address = new;
+        }
+        Nav::Stay
+    }
+
+    fn command(&mut self, s: &mut Shared, id: u32, step: Step, _: &mut Cx) -> Nav {
+        if let (SYSTEM, Step::Nth(n)) = (id, step)
+            && let Some(&to) = System::ALL.get(n)
+        {
+            self.set_system(s, to);
         }
         Nav::Stay
     }
@@ -161,7 +193,14 @@ impl UsbProfile {
     fn step(&mut self, s: &mut Shared, d: i32, cx: &mut Cx) {
         let all = System::ALL;
         let i = all.iter().position(|x| *x == s.usb_system).unwrap_or(0);
-        s.usb_system = all[gh0st_app::cycle(i, d, all.len())];
+        self.set(s, all[gh0st_app::cycle(i, d, all.len())], cx);
+    }
+
+    fn set(&mut self, s: &mut Shared, to: System, cx: &mut Cx) {
+        if s.usb_system == to {
+            return;
+        }
+        s.usb_system = to;
         cx.settings()
             .set_str(crate::app::USB_SYSTEM, s.usb_system.id());
         if s.target == Some(Target::Usb) {
@@ -210,7 +249,7 @@ impl Screen for UsbProfile {
                 Nav::Replace(Box::new(Session::new(s)))
             }
             Some(Action::Open(1)) => {
-                self.step(s, 1, cx);
+                choose_system(s.usb_system, cx);
                 Nav::Stay
             }
             Some(Action::Change(1, d)) => {
@@ -219,5 +258,14 @@ impl Screen for UsbProfile {
             }
             _ => Nav::Stay,
         }
+    }
+
+    fn command(&mut self, s: &mut Shared, id: u32, step: Step, cx: &mut Cx) -> Nav {
+        if let (SYSTEM, Step::Nth(n)) = (id, step)
+            && let Some(&to) = System::ALL.get(n)
+        {
+            self.set(s, to, cx);
+        }
+        Nav::Stay
     }
 }

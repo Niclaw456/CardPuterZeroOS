@@ -78,10 +78,10 @@ Fn+Backspace Delete. Not measured on the device yet.
 | Settings | Top bar, More settings | `b`, `s` |
 | App | Help, Home (under the shell), Close app | none |
 
-Text size, Grid, Tab and Top bar change in place: Z and C step them,
-Enter steps forward, and the menu stays open. The other rows close it and
-act. Close tab and Close app need Enter twice. A row's key picks it while
-the menu is open.
+Text size, Grid, Tab and Top bar change in place: Z and C step them and
+the menu stays open. Enter flips Top bar and opens the full list of the
+others. The other rows close the menu and act. Close tab and Close app
+need Enter twice. A row's key picks it while the menu is open.
 
 **Scroll mode.** Typing stops and letters become shortcuts. The hint bar
 shows the main keys, and `h` shows them all. The menu's rows work by their

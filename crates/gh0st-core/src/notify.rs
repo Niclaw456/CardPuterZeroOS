@@ -36,7 +36,8 @@ const LABEL_MAX: usize = 12;
 /// The shell reads at most this many per folder, newest first.
 const MAX_NOTICES: usize = 32;
 const TITLE_MAX: usize = 60;
-const BODY_MAX: usize = 120;
+/// The notifications scroll a long one.
+const BODY_MAX: usize = 1000;
 const NAME_MAX: usize = 48;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -195,8 +196,9 @@ impl Notice {
     pub fn text(&self) -> String {
         let mut s = format!(
             "title={}\nbody={}\ntone={}\ntime={}\n",
-            one_line(&self.title),
-            one_line(&self.body),
+            // Cut here too: a file past `MAX_FILE` is not a notice.
+            clip(&self.title, TITLE_MAX),
+            clip(&self.body, BODY_MAX),
             self.tone.word(),
             self.time
         );

@@ -74,6 +74,39 @@ install -D -m 644 polkit/50-gh0st.rules /etc/polkit-1/rules.d/50-gh0st.rules
 install -D -m 644 polkit/org.gh0st.policy /usr/share/polkit-1/actions/org.gh0st.policy
 systemctl daemon-reload
 
+echo "== Root access for apps (Settings > Apps > Root access)"
+# An app's sudo shows the command and asks for the password. The sudoers
+# file that makes every sudo ask, the user's own too, is kept off: turn it
+# on with zerospace-sudo-asks (README, Root access).
+install -m 644 -t /usr/lib/systemd/system root/gh0st-root.socket root/gh0st-root@.service
+install -m 644 root/gh0st-root.tmpfiles /usr/lib/tmpfiles.d/gh0st-root.conf
+install -d /usr/lib/gh0st/root
+ln -sf ../../../bin/gh0st /usr/lib/gh0st/root/sudo
+install -D -m 644 root/zzzz-gh0st /usr/share/gh0st/sudoers/zzzz-gh0st
+install -m 755 root/zerospace-sudo-asks /usr/bin/zerospace-sudo-asks
+systemd-tmpfiles --create gh0st-root.conf
+systemctl daemon-reload
+systemctl enable --now gh0st-root.socket >/dev/null 2>&1 || true
+
+echo "== Wi-Fi and Bluetooth share the radio"
+# The CYW43439 has one radio. Raspberry Pi's settings file leaves the
+# sharing off (btc_mode=0), so a Bluetooth link drops while Wi-Fi saves
+# power. Gh0st's values, from Pi's 43430 and 43436 files. The driver reads
+# the board's own name first; it takes effect at the next restart.
+nvram=""
+for f in /usr/lib/firmware/cypress/cyfmac43439-sdio.txt /lib/firmware/cypress/cyfmac43439-sdio.txt \
+         /usr/lib/firmware/brcm/brcmfmac43439-sdio.txt /lib/firmware/brcm/brcmfmac43439-sdio.txt; do
+    [ -f "$f" ] && { nvram=$f; break; }
+done
+board=$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | head -n 1)
+[ -n "$board" ] || board=raspberrypi,0-compute-module
+if [ -n "$nvram" ] && [ "$(grep -c '^btc_mode=0$' "$nvram")" = 1 ] && ! grep -q '^btc_params' "$nvram"; then
+    sed 's/^btc_mode=0$/btc_mode=1\nbtc_params8=0x4e20\nbtc_params1=0x7530/' "$nvram" |
+        install -D -m 644 /dev/stdin "/usr/lib/firmware/updates/brcm/brcmfmac43439-sdio.$board.txt"
+else
+    echo "   (left as it is: the chip's settings file isn't the one we know)"
+fi
+
 
 sh ./desktop.sh
 sh ./camera.sh

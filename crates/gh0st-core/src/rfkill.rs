@@ -3,6 +3,7 @@
 //! helper covers the rest.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Radio {
@@ -24,36 +25,45 @@ pub fn set(radio: Radio, blocked: bool) -> std::io::Result<()> {
     f.write_all(&event(radio, blocked))
 }
 
-/// Whether any Wi-Fi radio is free to run: neither switch blocks it.
-/// `root` is `/sys/class/rfkill`.
-pub fn wlan_on(root: &std::path::Path) -> bool {
-    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
-    std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .any(|d| {
-            read(d.join("type")).trim() == "wlan"
-                && read(d.join("soft")).trim() == "0"
-                && read(d.join("hard")).trim() == "0"
-        })
-}
-
-/// Whether a switch of `radio` is blocked in software. `root` is
-/// `/sys/class/rfkill`.
-pub fn blocked(root: &std::path::Path, radio: Radio) -> bool {
+/// The folders of `radio`'s switches. `root` is `/sys/class/rfkill`.
+fn switches(root: &Path, radio: Radio) -> impl Iterator<Item = PathBuf> {
     let kind = match radio {
         Radio::Wlan => "wlan",
         Radio::Bluetooth => "bluetooth",
     };
-    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
     std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .any(|d| read(d.join("type")).trim() == kind && read(d.join("soft")).trim() == "1")
+        .filter(move |d| reads(d, "type", kind))
+}
+
+fn reads(switch: &Path, file: &str, value: &str) -> bool {
+    std::fs::read_to_string(switch.join(file)).is_ok_and(|s| s.trim() == value)
+}
+
+/// Neither its software nor its hardware side blocks it.
+fn open(switch: &Path) -> bool {
+    reads(switch, "soft", "0") && reads(switch, "hard", "0")
+}
+
+/// Whether any Wi-Fi radio is free to run. `root` is `/sys/class/rfkill`.
+pub fn wlan_on(root: &Path) -> bool {
+    switches(root, Radio::Wlan).any(|d| open(&d))
+}
+
+/// Whether Wi-Fi is switched off: there is a radio, and none is free to
+/// run. With no radio at all both this and [`wlan_on`] are false.
+pub fn wlan_off(root: &Path) -> bool {
+    let mut radios = switches(root, Radio::Wlan).peekable();
+    radios.peek().is_some() && !radios.any(|d| open(&d))
+}
+
+/// Whether a switch of `radio` is blocked in software. `root` is
+/// `/sys/class/rfkill`.
+pub fn blocked(root: &Path, radio: Radio) -> bool {
+    switches(root, radio).any(|d| reads(&d, "soft", "1"))
 }
 
 /// `~/.local/state/gh0st/bluetooth-borrowed`: an app turned Bluetooth on
@@ -143,14 +153,21 @@ mod tests {
             std::fs::write(d.join("soft"), format!("{soft}\n")).unwrap();
             std::fs::write(d.join("hard"), "0\n").unwrap();
         };
+        assert!(!wlan_off(&root), "no rfkill");
+        sw("rfkill0", "bluetooth", "1");
+        assert!(!wlan_off(&root), "no Wi-Fi radio");
         sw("rfkill0", "bluetooth", "0");
         sw("rfkill1", "wlan", "1");
         assert!(!wlan_on(&root), "blocked");
+        assert!(wlan_off(&root));
         assert!(blocked(&root, Radio::Wlan));
         assert!(!blocked(&root, Radio::Bluetooth));
         sw("rfkill1", "wlan", "0");
         assert!(wlan_on(&root));
+        assert!(!wlan_off(&root));
         assert!(!blocked(&root, Radio::Wlan));
+        sw("rfkill2", "wlan", "1");
+        assert!(wlan_on(&root) && !wlan_off(&root), "one of two");
         sw("rfkill0", "bluetooth", "1");
         assert!(blocked(&root, Radio::Bluetooth));
         std::fs::remove_dir_all(&root).unwrap();

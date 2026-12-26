@@ -23,6 +23,8 @@ pub enum PageId {
     Sound,
     /// USB drives and the built-in Ethernet chip's power.
     Usb,
+    /// 5 V on the EXT header and the Grove port.
+    ExtPort,
     Appearance,
     Apps,
     /// One app's settings, by `.desktop` file name.
@@ -112,6 +114,9 @@ pub enum Setting {
     AppKeyboard(String),
     /// It may run Kali's network tools with two caps (docs/kali.md).
     AppNetTools(String),
+    /// What its sudo does: never, ask once per run, always
+    /// (`gh0st_core::root::Mode`, docs/isolation.md).
+    AppRoot(String),
     WifiRadio,
     Bluetooth,
     NetworkTime,
@@ -146,10 +151,14 @@ pub enum Setting {
     DarkWifi,
     /// The built-in Ethernet chip may suspend.
     UsbPower,
-    GrovePower,
-    ExtPower,
     /// The shell mounts a USB drive when it is plugged in.
     DriveAutomount,
+    /// 5 V on the EXT header, until a restart.
+    Ext5v,
+    /// 5 V on the Grove port, until a restart.
+    Grove5v,
+    /// The Grove port carries the UART or I2C.
+    GroveMode,
     /// The daily update check's timer.
     UpdateDaily,
     /// Stable or Edge.
@@ -553,6 +562,7 @@ pub fn icon(id: &PageId) -> &'static str {
         PageId::Bluetooth => "bluetooth",
         PageId::Display => "sun",
         PageId::Sound => "volume-2",
+        PageId::ExtPort => "plug-zap",
         PageId::Appearance => "palette",
         PageId::Pictures => "images",
         PageId::Apps
@@ -607,7 +617,11 @@ pub fn sdk_dialog(d: &Dialog) -> gh0st_app::Dialog {
             no,
         } => {
             let d = gh0st_app::Dialog::confirm(title, line).yes(yes).no(no);
-            if *yes == "forget" { d.danger() } else { d }
+            if matches!(*yes, "forget" | "give root") {
+                d.danger()
+            } else {
+                d
+            }
         }
     }
 }

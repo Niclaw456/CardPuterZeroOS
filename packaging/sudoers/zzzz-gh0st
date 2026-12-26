@@ -1,0 +1,9 @@
+# Gh0st OS: the user's sudo always asks for the password.
+#
+# sudo takes the last rule that matches, and this file comes last, so a
+# package's NOPASSWD rule (a Cap's, say) no longer lets any program of the
+# user run its command unasked. It grants nothing new: only members of
+# sudo match, and they may run everything already. Root's helper honours a
+# package's own rule for its own app, in that app's sandbox only
+# (docs/isolation.md, Root access).
+%sudo ALL=(ALL:ALL) PASSWD: ALL

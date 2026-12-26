@@ -19,6 +19,7 @@ use gh0st_core::apps::{self, Dirs, Layout, Sort};
 use gh0st_core::backlight::Backlight;
 use gh0st_core::config::{self, Config, key};
 use gh0st_core::hotspot;
+use gh0st_core::ports::{self, Ports};
 use gh0st_core::sysconf::{self, CpuMode, GpuMem};
 use gh0st_core::{desktop, rfkill, rt};
 use gh0st_ui::theme;
@@ -38,6 +39,13 @@ const ZS_VERSION: &str = "/usr/share/zerospace/VERSION";
 const JOURNALD_DIRS: [&str; 4] = ["etc", "run", "usr/local/lib", "usr/lib"];
 const GOVERNOR: &str = "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor";
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
+
+/// Root access's warning before an app's sudo may ask again: short, and
+/// honest about who reads it.
+pub const ROOT_TITLE: &str = "Give it root?";
+pub const ROOT_WARNING: &str = "It could get you hacked. You wouldn't notice anyway.";
+pub const ROOT_ALWAYS_TITLE: &str = "Root, no password?";
+pub const ROOT_ALWAYS_WARNING: &str = "It gets root whenever it likes, and never asks you.";
 
 /// What a dialog's answer is for.
 enum Ask {
@@ -59,6 +67,8 @@ enum Ask {
     BtPasskey,
     /// Switch to the edge channel, after reading what it means.
     EdgeChannel,
+    /// Set app `.0`'s Root access to more, after reading what it means.
+    RootAccess(String, gh0st_core::root::Mode),
     DeviceName,
     Swap,
     DateTime,
@@ -222,6 +232,7 @@ pub struct Settings {
     /// Running helpers, with what each is for and its output so far.
     jobs: HashMap<Job, (NetJob, String)>,
     backlight: Option<Backlight>,
+    ports: Ports,
     /// vcgencmd was asked once; the running value holds until a restart.
     gpu_asked: bool,
     /// A step of setup, when Settings runs as one.
@@ -262,6 +273,10 @@ pub struct Settings {
     bt_scan: Option<Timer>,
     /// A connection to a fake BlueZ, for tests.
     bt_conn: Option<gh0st_dbus::Conn>,
+    /// The setting whose full list shows, and the place of its value.
+    picking: Option<(Setting, usize)>,
+    /// The place picked there, while it is applied.
+    pick_to: Option<usize>,
 }
 
 impl Settings {
@@ -272,6 +287,8 @@ impl Settings {
             view: pages::build(&PageId::Root, &state),
             state,
             dialog: None,
+            picking: None,
+            pick_to: None,
             armed: None,
             was_armed: None,
             answering: None,
@@ -281,6 +298,7 @@ impl Settings {
             asked: false,
             jobs: HashMap::new(),
             backlight: Backlight::find(Path::new("/sys/class/backlight")),
+            ports: Ports::new(ports::LEDS),
             gpu_asked: false,
             embed: None,
             finish_pending: false,
@@ -305,6 +323,12 @@ impl Settings {
     /// Settings with its own radio switch, for tests.
     pub fn with_radios(mut self, f: fn(rfkill::Radio, bool) -> std::io::Result<()>) -> Settings {
         self.radios = f;
+        self
+    }
+
+    /// Settings with its own port switches, for tests.
+    pub fn with_ports(mut self, ports: Ports) -> Settings {
+        self.ports = ports;
         self
     }
 
@@ -437,6 +461,7 @@ impl Settings {
         s.lock_media = config.lock_media();
         s.recent_remember = config.get_bool(key::RECENT_REMEMBER).unwrap_or(true);
         s.drive_automount = config.drive_automount();
+        s.ports = self.ports.read();
         s.recent_count = std::env::var_os("HOME")
             .map(|h| {
                 gh0st_core::recent::list(std::path::Path::new(&h), gh0st_core::recent::KEEP).len()
@@ -469,6 +494,11 @@ impl Settings {
                         && apps::exempt(&a, out(&a)) != Some(apps::Exempt::BuiltIn),
                     ours: a.ours,
                     nettools: a.entry.permissions.contains(&"nettools"),
+                    root: if a.ours {
+                        gh0st_core::root::Mode::Never
+                    } else {
+                        gh0st_core::root::mode(a.id())
+                    },
                     icon: config
                         .get_str(&apps::app_key(&a.file, "icon"))
                         .unwrap_or("")
@@ -617,6 +647,20 @@ impl Settings {
         if act == Act::Set(Setting::Palette) && self.embed.is_none() {
             act = Act::Open(PageId::Choose(Choice::Palette));
         }
+        // Enter lists every value; Left and Right step.
+        if let (Act::Set(s), Value::Choice(_)) = (&act, &value)
+            && let Some((all, now)) = self.options(s)
+        {
+            let title = self
+                .view
+                .item(self.top().1.selected())
+                .map(|i| i.label.clone())
+                .unwrap_or_default();
+            let all: Vec<&str> = all.iter().map(String::as_str).collect();
+            cx.choose(PICK, &title, &all, Some(now));
+            self.picking = Some((s.clone(), now));
+            return;
+        }
         match act {
             Act::Open(PageId::WifiQr(name)) => self.ask_share(name, false),
             Act::Open(id) => self.open(id, cx),
@@ -641,6 +685,122 @@ impl Settings {
         }
     }
 
+    /// Every value of choice `s` as its row names them, and the place of
+    /// the one set: the same place `apply` steps from.
+    fn options(&self, s: &Setting) -> Option<(Vec<String>, usize)> {
+        fn at<T: PartialEq>(all: &[T], now: &T, or: usize) -> usize {
+            all.iter().position(|v| v == now).unwrap_or(or)
+        }
+        let st = &self.state;
+        let words = |v: &[&str]| v.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        Some(match s {
+            Setting::DarkTime => (
+                DARK_TIMES.iter().map(|&t| pages::dark_label(t)).collect(),
+                at(DARK_TIMES, &st.dark_secs, 1),
+            ),
+            Setting::DarkWifi => (
+                DARK_WIFI
+                    .iter()
+                    .map(|&t| pages::dark_wifi_label(t))
+                    .collect(),
+                at(DARK_WIFI, &st.dark_wifi, 0),
+            ),
+            Setting::LockAfter => (
+                LOCK_AFTERS
+                    .iter()
+                    .map(|&t| pages::lock_after_label(t))
+                    .collect(),
+                at(LOCK_AFTERS, &st.lock_after, 2),
+            ),
+            Setting::Output if st.outputs.len() > 1 => (
+                st.outputs.iter().map(|o| o.label.clone()).collect(),
+                st.outputs
+                    .iter()
+                    .position(|o| o.name == st.output)
+                    .unwrap_or(0),
+            ),
+            Setting::Layout => {
+                let all = [Layout::Grid, Layout::List, Layout::Row];
+                (words(&all.map(Layout::label)), at(&all, &st.layout, 0))
+            }
+            Setting::Sort => {
+                let all = [Sort::Default, Sort::Name, Sort::Installed];
+                (words(&all.map(Sort::label)), at(&all, &st.sort, 0))
+            }
+            Setting::Wallpaper => {
+                let all = pages::wallpapers(st.own_picture);
+                let names = all.iter().map(|w| pages::wallpaper_label(w).to_string());
+                (names.collect(), at(&all, &st.wallpaper.as_str(), 0))
+            }
+            Setting::Clock => (words(&["12 h", "24 h"]), st.clock_24h as usize),
+            Setting::GroveMode => (
+                words(&pages::GROVE_MODES),
+                (st.ports.grove_i2c == Some(true)) as usize,
+            ),
+            Setting::AppIcon(file) => {
+                let now = self.app(file).map(|a| a.icon.clone()).unwrap_or_default();
+                let all = std::iter::once("").chain(APP_ICONS.iter().copied());
+                let pos = APP_ICONS
+                    .iter()
+                    .position(|i| *i == now)
+                    .map_or(0, |i| i + 1);
+                (all.map(pages::icon_label).collect(), pos)
+            }
+            Setting::AppRoot(file) => {
+                use gh0st_core::root::Mode;
+                let all = [Mode::Never, Mode::Ask, Mode::Always];
+                let now = self.app(file).map_or(Mode::Ask, |a| a.root);
+                (words(&all.map(Mode::label)), at(&all, &now, 1))
+            }
+            Setting::HotspotSecurity => {
+                let all = hotspot::Security::ALL;
+                (
+                    words(&all.map(|s| s.label())),
+                    at(&all, &st.hotspot.security, 0),
+                )
+            }
+            Setting::Dns => (
+                words(&["Automatic", "Custom"]),
+                !st.nm.dns.is_empty() as usize,
+            ),
+            Setting::ConnMethod => (
+                words(&["Automatic", "Manual"]),
+                self.open_conn()?.manual as usize,
+            ),
+            Setting::ConnMac => (
+                net::MACS.iter().map(|m| m.1.to_string()).collect(),
+                net::mac_index(&self.open_conn()?.mac),
+            ),
+            Setting::UpdateChannel => (
+                words(&["Stable", "Edge"]),
+                (st.updates.channel == "edge") as usize,
+            ),
+            _ => return None,
+        })
+    }
+
+    /// Place `n` of the full list was picked: apply it as a step to it.
+    fn picked(&mut self, n: usize, cx: &mut Cx) {
+        let Some((s, now)) = self.picking.take() else {
+            return;
+        };
+        if n == now {
+            return;
+        }
+        self.pick_to = Some(n);
+        self.apply(&s, n as i32 - now as i32, cx);
+        self.pick_to = None;
+    }
+
+    /// The place after `i` among `n`: the one picked from the full list,
+    /// else one step by `d`.
+    fn to(&self, i: usize, d: i32, n: usize) -> usize {
+        match self.pick_to {
+            Some(t) if t < n => t,
+            _ => cycle(i, d, n),
+        }
+    }
+
     /// Changes one setting. `d` is the step for a choice or level, 0 for a
     /// toggle.
     fn apply(&mut self, s: &Setting, d: i32, cx: &mut Cx) {
@@ -657,7 +817,7 @@ impl Settings {
                     .iter()
                     .position(|&t| t == self.state.dark_secs)
                     .unwrap_or(1);
-                let next = DARK_TIMES[cycle(i, d, DARK_TIMES.len())];
+                let next = DARK_TIMES[self.to(i, d, DARK_TIMES.len())];
                 cx.settings().set_int(key::DARK_TIME, next);
             }
             Setting::Volume => {
@@ -695,7 +855,7 @@ impl Settings {
                         .iter()
                         .position(|o| o.name == self.state.output)
                         .unwrap_or(0);
-                    let next = all[cycle(i, d, all.len())].name.clone();
+                    let next = all[self.to(i, d, all.len())].name.clone();
                     let argv = ["pactl", "set-default-sink", &next];
                     self.run(cx, NetJob::SetOutput, &argv);
                     self.state.output = next;
@@ -710,11 +870,11 @@ impl Settings {
                 self.state.muted = muted;
             }
             Setting::Layout => {
-                let l = self.state.layout.step(if d < 0 { -1 } else { 1 });
+                let l = self.state.layout.step(if d == 0 { 1 } else { d });
                 cx.settings().set_str(key::HOME_LAYOUT, l.config_name());
             }
             Setting::Sort => {
-                let o = self.state.sort.step(if d < 0 { -1 } else { 1 });
+                let o = self.state.sort.step(if d == 0 { 1 } else { d });
                 cx.settings().set_str(key::HOME_SORT, o.config_name());
             }
             Setting::Palette => {
@@ -723,7 +883,7 @@ impl Settings {
                     .iter()
                     .position(|p| p.name == self.state.palette)
                     .unwrap_or(0);
-                let p = all[cycle(i, d, all.len())];
+                let p = all[self.to(i, d, all.len())];
                 // The SDK follows this key, so the new palette shows at once.
                 cx.settings().set_str(key::PALETTE, p.name);
             }
@@ -743,7 +903,7 @@ impl Settings {
                     .position(|w| *w == self.state.wallpaper)
                     .unwrap_or(0);
                 cx.settings()
-                    .set_str(key::WALLPAPER, all[cycle(i, d, all.len())]);
+                    .set_str(key::WALLPAPER, all[self.to(i, d, all.len())]);
             }
             Setting::Animations => {
                 cx.settings()
@@ -785,7 +945,7 @@ impl Settings {
                     .iter()
                     .position(|i| *i == now)
                     .map_or(0, |i| i + 1);
-                let next = cycle(pos, d, APP_ICONS.len() + 1);
+                let next = self.to(pos, d, APP_ICONS.len() + 1);
                 match next.checked_sub(1) {
                     Some(i) => cx.settings().set_str(&key, APP_ICONS[i]),
                     None => cx.settings().remove(&key),
@@ -856,6 +1016,45 @@ impl Settings {
                     done,
                 );
             }
+            // Root's two lists. Ask by default: the password once per run.
+            // Never blocks at once; ask from never, and always, take a
+            // warning and the password. Down from always needs neither.
+            Setting::AppRoot(file) => {
+                use gh0st_core::root::Mode;
+                const ALL: [Mode; 3] = [Mode::Never, Mode::Ask, Mode::Always];
+                let now = self.app(file).map_or(Mode::Ask, |a| a.root);
+                let i = ALL.iter().position(|&m| m == now).unwrap_or(1);
+                let next = ALL[self.to(i, if d == 0 { 1 } else { d }, ALL.len())];
+                let stem = file.strip_suffix(".desktop").unwrap_or(file).to_string();
+                match (now, next) {
+                    (_, Mode::Never) => self.helper(
+                        cx,
+                        &["root", &stem, "never"],
+                        "Root access: never. Its sudo fails",
+                    ),
+                    (Mode::Always, Mode::Ask) => self.helper(
+                        cx,
+                        &["root", &stem, "ask"],
+                        "Root access: asks once each run",
+                    ),
+                    (_, m) => {
+                        let (title, line) = if m == Mode::Always {
+                            (ROOT_ALWAYS_TITLE, ROOT_ALWAYS_WARNING)
+                        } else {
+                            (ROOT_TITLE, ROOT_WARNING)
+                        };
+                        self.ask(
+                            Dialog::Confirm {
+                                title: title.into(),
+                                line: line.into(),
+                                yes: "allow",
+                                no: "cancel",
+                            },
+                            Ask::RootAccess(file.clone(), m),
+                        );
+                    }
+                }
+            }
             Setting::AppPinned(file) => {
                 let name = self.app(file).map(|a| a.name.clone()).unwrap_or_default();
                 match apps::toggle_pin(file) {
@@ -875,7 +1074,7 @@ impl Settings {
                     .iter()
                     .position(|&t| t == self.state.dark_wifi)
                     .unwrap_or(0);
-                let next = DARK_WIFI[cycle(i, d, DARK_WIFI.len())];
+                let next = DARK_WIFI[self.to(i, d, DARK_WIFI.len())];
                 cx.settings()
                     .set_int(key::DARK_WIFI_OFF, next.unwrap_or(-1));
             }
@@ -888,21 +1087,34 @@ impl Settings {
                 };
                 self.helper(cx, &["usb-power", if on { "off" } else { "on" }], done);
             }
-            Setting::GrovePower | Setting::ExtPower => {
-                let (word, on, name) = if *s == Setting::GrovePower {
-                    ("grove", self.state.grove_5v == Some(true), "Grove port")
+            Setting::Ext5v => {
+                let on = self.state.ports.ext_5v == Some(true);
+                if self.ports.set_ext_5v(!on).is_err() {
+                    cx.toast_tone(Tone::Critical, "Couldn't switch Ext 5V");
                 } else {
-                    ("ext", self.state.ext_5v == Some(true), "14-pin header")
-                };
-                let done = format!("{name} power {}", if on { "off" } else { "on" });
-                self.helper(cx, &["port", word, if on { "off" } else { "on" }], &done);
+                    self.save_ports(cx);
+                }
+            }
+            Setting::Grove5v => {
+                let on = self.state.ports.grove_5v == Some(true);
+                if self.ports.set_grove_5v(!on).is_err() {
+                    cx.toast_tone(Tone::Critical, "Couldn't switch Grove 5V");
+                } else {
+                    self.save_ports(cx);
+                }
+            }
+            Setting::GroveMode => {
+                let i2c = self.state.ports.grove_i2c == Some(true);
+                if self.ports.set_grove_i2c(!i2c).is_err() {
+                    cx.toast_tone(Tone::Critical, "Couldn't switch Grove mode");
+                }
             }
             Setting::LockAfter => {
                 let i = LOCK_AFTERS
                     .iter()
                     .position(|&t| t == self.state.lock_after)
                     .unwrap_or(2);
-                let next = LOCK_AFTERS[cycle(i, d, LOCK_AFTERS.len())];
+                let next = LOCK_AFTERS[self.to(i, d, LOCK_AFTERS.len())];
                 cx.settings().set_int(key::LOCK_AFTER, next);
             }
             Setting::EscHold => {
@@ -1155,7 +1367,7 @@ impl Settings {
             Setting::ConnMac => {
                 if let Some(c) = self.open_conn() {
                     let i = net::mac_index(&c.mac);
-                    let (next, _) = net::MACS[cycle(i, d, net::MACS.len())];
+                    let (next, _) = net::MACS[self.to(i, d, net::MACS.len())];
                     // Custom: an address the user types, or the random one
                     // offered, kept as it is and never changed.
                     if next == net::CUSTOM {
@@ -1260,7 +1472,7 @@ impl Settings {
             Setting::HotspotSecurity => {
                 let all = hotspot::Security::ALL;
                 let now = all.iter().position(|s| *s == self.state.hotspot.security);
-                let next = all[cycle(now.unwrap_or(0), d, all.len())];
+                let next = all[self.to(now.unwrap_or(0), d, all.len())];
                 let done = format!("Security: {}", next.label());
                 self.helper(cx, &["hotspot", "security", next.verb()], &done);
             }
@@ -1625,6 +1837,15 @@ impl Settings {
             }
             Ask::Confirm(_) => {}
             Ask::EdgeChannel => self.helper(cx, &["update-channel", "edge"], "Edge: every build"),
+            Ask::RootAccess(file, m) => {
+                let stem = file.strip_suffix(".desktop").unwrap_or(&file).to_string();
+                let done = if m == gh0st_core::root::Mode::Always {
+                    "Root access: always, no password"
+                } else {
+                    "Root access: asks once each run"
+                };
+                self.helper(cx, &["root", &stem, m.word()], done);
+            }
             Ask::SharePassword(name) => {
                 let mut input = format!("{text}\n");
                 self.run_with(
@@ -2052,6 +2273,12 @@ impl Settings {
         );
     }
 
+    /// ZeroSpace keeps the 5 V switches over a restart: the helper writes
+    /// them into a udev rule. Gh0st's own leaves both off at boot.
+    fn save_ports(&mut self, cx: &mut Cx) {
+        self.run(cx, NetJob::Ignore, &["pkexec", HELPER, "port", "save"]);
+    }
+
     /// Runs the root helper through pkexec.
     fn helper(&mut self, cx: &mut Cx, args: &[&str], done: &str) {
         self.helper_call(cx, HelperCall::new(args, done));
@@ -2115,9 +2342,6 @@ impl Settings {
             .trim()
             .to_string();
         s.usb_power = sysconf::usb_power(Path::new("/sys/bus/usb/devices"));
-        let leds = Path::new("/sys/class/leds");
-        s.grove_5v = sysconf::port_power(leds, sysconf::PORTS[0].1);
-        s.ext_5v = sysconf::port_power(leds, sysconf::PORTS[1].1);
         s.hostname = read(Path::new("/proc/sys/kernel/hostname"))
             .unwrap_or_default()
             .trim()
@@ -2679,14 +2903,6 @@ impl Settings {
                                 self.run(cx, NetJob::Tailscale, &["sh", "-c", TS_QUERY]);
                             }
                             Some("update-auto") => self.state.update_daily = Some(arg_on),
-                            Some("port") => {
-                                let on = call.args.get(2).map(String::as_str) == Some("on");
-                                match call.args.get(1).map(String::as_str) {
-                                    Some("grove") => self.state.grove_5v = Some(on),
-                                    Some("ext") => self.state.ext_5v = Some(on),
-                                    _ => {}
-                                }
-                            }
                             Some("boot") => {
                                 let on = call.args.get(3).map(String::as_str) == Some("on");
                                 let file = call.args.get(2).cloned().unwrap_or_default();
@@ -2738,6 +2954,14 @@ impl Settings {
                                 if let Some(a) = self.state.apps.iter_mut().find(|a| a.file == file)
                                 {
                                     a.isolation.grants.nettools = on;
+                                }
+                            }
+                            Some("root") => {
+                                let on = call.args.get(2).map(String::as_str) == Some("on");
+                                let file = format!("{}.desktop", call.args[1]);
+                                if let Some(a) = self.state.apps.iter_mut().find(|a| a.file == file)
+                                {
+                                    a.isolation.grants.root = on;
                                 }
                             }
                             _ => {}
@@ -2986,6 +3210,10 @@ impl Page for Settings {
         }
         if front {
             self.net_catch_up(cx);
+            // Apps switch the ports too.
+            if self.top().0 == PageId::ExtPort {
+                self.refresh(cx);
+            }
         }
     }
 
@@ -3024,7 +3252,12 @@ impl Page for Settings {
         }
     }
 
-    fn command(&mut self, id: u32, _: gh0st_app::Step, cx: &mut Cx) {
+    fn command(&mut self, id: u32, step: gh0st_app::Step, cx: &mut Cx) {
+        if let (PICK, gh0st_app::Step::Nth(n)) = (id, step) {
+            self.picked(n, cx);
+            self.flush(cx);
+            return;
+        }
         if id == NET_INFO {
             self.open(PageId::NetInfo, cx);
             self.flush(cx);
@@ -3460,6 +3693,9 @@ const PAGE_KEYS: u32 = 100;
 
 /// Network details, in the menu of every page.
 const NET_INFO: u32 = 91;
+
+/// A pick from a choice's full list.
+const PICK: u32 = 92;
 
 /// NetworkManager's config files' text, in the order it reads them.
 fn nm_files() -> Vec<String> {

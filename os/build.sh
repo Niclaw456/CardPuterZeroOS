@@ -72,7 +72,7 @@ GH0ST_PANEL_STAMP=$(max "$panel" "$firmware" "$m5" "$pigen")
 # gh0st-wifi: its own files and the firmware packages it takes files from.
 wifi=$(changed '%ct' os/packages/gh0st-wifi)
 wifi_fw=$(git -C "$root" log -1 --format=%ct \
-    -G'firmware-(atheros|mediatek|realtek)' -- os/lock.json)
+    -G'firmware-(atheros|brcm80211|mediatek|realtek)' -- os/lock.json)
 GH0ST_WIFI_STAMP=$(max "$wifi" "$wifi_fw")
 # gh0st-kali: its files and the rootfs manifest it carries.
 GH0ST_KALI_STAMP=$(changed '%ct' os/packages/gh0st-kali os/kali/rootfs)

@@ -288,6 +288,9 @@ pub struct Metrics {
     /// A key pill in the hint bar, a card or a message.
     pub pill_h: i32,
     pub toast_h: i32,
+    /// From one line to the next where Caption text wraps in a tight place:
+    /// a toast, a notice. Room for a CJK glyph.
+    pub tight_h: i32,
     /// The shell's strip in the top bar's place: the line along its foot
     /// that a hold fills or a countdown drains, and the space either side
     /// of a key pill in its words.
@@ -1310,6 +1313,7 @@ pub const CARDPUTER: Metrics = Metrics {
     chip_inset: 4,
     pill_h: 15,
     toast_h: 20,
+    tight_h: 15,
     strip_line: 2,
     strip_gap: 4,
     card_pad: 10,
@@ -1418,6 +1422,7 @@ const ICON_TINTS: &[(&str, usize)] = &[
     ("memory-stick", 5),
     ("hard-drive", 2),
     ("usb", 4),
+    ("plug-zap", 2),
     ("square-terminal", 0),
     // Files: a folder looks the same in every list, each kind of file its own.
     ("folder", 1),

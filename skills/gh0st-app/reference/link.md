@@ -55,7 +55,7 @@ to answer `pause`.
 |---|---|
 | `hello` `5` | You speak the link |
 | `paused` | The answer to `pause`, within 100 ms |
-| `toast` text | A short message for 1.5 s |
+| `toast` text | A short message for 1.5 s, longer where it wraps |
 | `awake` `1` or `0` | Keep the screen on while you are in front, or let it go dark again |
 | `close-hint` | Esc on your first page: the shell shows "Hold Esc to close" |
 | `sound` name | A system sound: `move`, `select`, `back`, `open`, `close`, `error`, `notice`, `warn` and more. Only while in front, and only while `gh0st.sounds` in `~/.config/cardputerzero/config.json` is not `false`: the shell doesn't check it, you do |

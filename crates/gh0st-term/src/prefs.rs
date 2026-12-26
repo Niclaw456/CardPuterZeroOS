@@ -21,7 +21,16 @@ pub const MODES: &[&str] = &["magnify", "fit"];
 pub const HISTORY_KB: &[i64] = &[256, 1024, 4096];
 pub const CURSORS: &[&str] = &["block", "underline", "bar"];
 
-const ROWS: usize = 8;
+const LABELS: [&str; 8] = [
+    "Cell size",
+    "Grid",
+    "Magnify grid",
+    "Top bar",
+    "History",
+    "Cursor",
+    "Alt sends Esc",
+    "Esc goes to programs",
+];
 
 pub struct Prefs {
     list: List,
@@ -43,10 +52,58 @@ impl Default for Prefs {
     }
 }
 
-/// Steps `cur` through `all` in `d`'s direction, wrapping.
-fn step<T: PartialEq + Copy>(all: &[T], cur: T, d: i32) -> T {
-    let i = all.iter().position(|&x| x == cur).unwrap_or(0);
-    all[gh0st_app::cycle(i, d, all.len())]
+fn cell(zoom: usize) -> String {
+    let face = &TERM_TERMINUS[zoom.min(TERM_TERMINUS.len() - 1)];
+    format!("{}x{}", face.regular.measure("M"), face.regular.line)
+}
+
+fn grid(mode: &str) -> &'static str {
+    if mode == "fit" { "Fit" } else { "Magnify" }
+}
+
+fn history(kb: i64) -> String {
+    if kb >= 1024 {
+        format!("{} MB", kb / 1024)
+    } else {
+        format!("{kb} KB")
+    }
+}
+
+/// Every value of choice row `i` as the row shows it, and the place of the
+/// one set. None for a switch.
+fn choices(s: &Settings, i: usize) -> Option<(Vec<String>, Option<usize>)> {
+    let named = |all: &[&str]| all.iter().map(|v| v.to_string()).collect();
+    let at = |all: &[&str], v: &str| all.iter().position(|&x| x == v);
+    Some(match i {
+        0 => (
+            (0..TERM_TERMINUS.len()).map(cell).collect(),
+            Some(s.zoom.min(TERM_TERMINUS.len() - 1)),
+        ),
+        1 => (
+            MODES.iter().map(|m| grid(m).to_string()).collect(),
+            at(MODES, &s.mode),
+        ),
+        2 => (named(WINDOWS), at(WINDOWS, &s.window_size)),
+        // A size set by hand may be none of these.
+        4 => (
+            HISTORY_KB.iter().map(|&kb| history(kb)).collect(),
+            HISTORY_KB.iter().position(|&kb| kb == s.history_kb),
+        ),
+        5 => (named(CURSORS), at(CURSORS, &s.cursor)),
+        _ => return None,
+    })
+}
+
+/// Sets choice row `i` to its value `n`.
+fn set(s: &mut gh0st_app::Settings, i: usize, n: usize) {
+    match i {
+        0 if n < TERM_TERMINUS.len() => s.set_int(key::ZOOM, n as i64),
+        1 if n < MODES.len() => s.set_str(key::MODE, MODES[n]),
+        2 if n < WINDOWS.len() => s.set_str(key::WINDOW, WINDOWS[n]),
+        4 if n < HISTORY_KB.len() => s.set_int(key::HISTORY, HISTORY_KB[n]),
+        5 if n < CURSORS.len() => s.set_str(key::CURSOR, CURSORS[n]),
+        _ => {}
+    }
 }
 
 impl Page for Prefs {
@@ -62,23 +119,18 @@ impl Page for Prefs {
         let Some(s) = &self.s else {
             return;
         };
-        let face = &TERM_TERMINUS[s.zoom.min(TERM_TERMINUS.len() - 1)];
-        let cell = format!("{}x{}", face.regular.measure("M"), face.regular.line);
-        let history = match s.history_kb {
-            kb if kb >= 1024 => format!("{} MB", kb / 1024),
-            kb => format!("{kb} KB"),
-        };
+        let cell = cell(s.zoom);
+        let history = history(s.history_kb);
         let rows = [
-            Row::choice("Cell size", &cell),
-            Row::choice("Grid", if s.mode == "fit" { "Fit" } else { "Magnify" }),
-            Row::choice("Magnify grid", &s.window_size),
-            Row::toggle("Top bar", s.bar),
-            Row::choice("History", &history),
-            Row::choice("Cursor", &s.cursor),
-            Row::toggle("Alt sends Esc", s.alt_esc),
-            Row::toggle("Esc goes to programs", s.esc_program),
+            Row::choice(LABELS[0], &cell),
+            Row::choice(LABELS[1], grid(&s.mode)),
+            Row::choice(LABELS[2], &s.window_size),
+            Row::toggle(LABELS[3], s.bar),
+            Row::choice(LABELS[4], &history),
+            Row::choice(LABELS[5], &s.cursor),
+            Row::toggle(LABELS[6], s.alt_esc),
+            Row::toggle(LABELS[7], s.esc_program),
         ];
-        debug_assert_eq!(rows.len(), ROWS);
         ui.list(&self.list, &rows);
     }
 
@@ -86,28 +138,37 @@ impl Page for Prefs {
         let Some(action) = self.list.key(key) else {
             return;
         };
-        let (i, d) = match action {
-            Action::Change(i, d) => (i, d),
-            Action::Open(i) => (i, 1),
+        // Enter opens a choice's full list; Left and Right step it.
+        let (i, step) = match action {
+            Action::Change(i, d) => (i, Some(d)),
+            Action::Open(i) => (i, None),
             _ => return,
         };
         let s = cx.settings();
         let cur = Settings::from(s);
-        match i {
-            0 => {
-                let n = TERM_TERMINUS.len() as i64;
-                s.set_int(key::ZOOM, (cur.zoom as i64 + d as i64).rem_euclid(n));
+        match (choices(&cur, i), step) {
+            (Some((all, at)), None) => {
+                let all: Vec<&str> = all.iter().map(String::as_str).collect();
+                return cx.choose(i as u32, LABELS[i], &all, at);
             }
-            1 => s.set_str(key::MODE, step(MODES, cur.mode.as_str(), d)),
-            2 => s.set_str(key::WINDOW, step(WINDOWS, cur.window_size.as_str(), d)),
-            3 => s.set_bool(key::BAR, !cur.bar),
-            4 => s.set_int(key::HISTORY, step(HISTORY_KB, cur.history_kb, d)),
-            5 => s.set_str(key::CURSOR, step(CURSORS, cur.cursor.as_str(), d)),
-            6 => s.set_bool(key::ALT_ESC, !cur.alt_esc),
-            7 => s.set_bool(key::ESC_PROGRAM, !cur.esc_program),
+            (Some((all, at)), Some(d)) => {
+                set(s, i, gh0st_app::cycle(at.unwrap_or(0), d, all.len()))
+            }
+            (None, _) if i == 3 => s.set_bool(key::BAR, !cur.bar),
+            (None, _) if i == 6 => s.set_bool(key::ALT_ESC, !cur.alt_esc),
+            (None, _) if i == 7 => s.set_bool(key::ESC_PROGRAM, !cur.esc_program),
             _ => {}
         }
         self.s = Some(Settings::from(s));
+    }
+
+    /// A pick from a row's full list.
+    fn command(&mut self, id: u32, step: Step, cx: &mut Cx) {
+        if let Step::Nth(n) = step {
+            let s = cx.settings();
+            set(s, id as usize, n);
+            self.s = Some(Settings::from(s));
+        }
     }
 }
 

@@ -42,7 +42,11 @@ impl Page for Reader {
     fn commands(&self, c: &mut Commands) {
         let reading = !self.editing;
         c.group("View");
-        c.add(Command::choice(SIZE, "Text size", SIZES[self.size]).keys("r t"));
+        c.add(
+            Command::choice(SIZE, "Text size", SIZES[self.size])
+                .keys("r t")
+                .options(SIZES.iter().copied()),
+        );
         c.add(Command::toggle(NIGHT, "Night", self.night).keys("b"));
         c.add(
             Command::action(FIND, "Find")
@@ -69,6 +73,7 @@ impl Page for Reader {
         self.log.borrow_mut().push((id, step));
         match (id, step) {
             (SIZE, Step::Prev) => self.size = self.size.saturating_sub(1),
+            (SIZE, Step::Nth(n)) => self.size = n.min(SIZES.len() - 1),
             (SIZE, _) => self.size = (self.size + 1).min(SIZES.len() - 1),
             (NIGHT, _) => self.night = !self.night,
             (EDIT, _) => self.editing = true,
@@ -125,8 +130,8 @@ fn a_choice_steps_in_place_and_the_menu_stays() {
     a.d.frame();
     // Text size is the first row: Right steps it, the menu stays open, so
     // t steps it again through the menu.
-    a.d.keys("fn+c\nt\nenter");
-    assert_eq!(a.ids(), [SIZE, SIZE, SIZE]);
+    a.d.keys("fn+c\nt");
+    assert_eq!(a.ids(), [SIZE, SIZE]);
     a.d.listen();
     a.d.keys("esc");
     assert!(!a.d.menu_open(), "Esc closes the menu first");
@@ -139,6 +144,25 @@ fn a_choice_steps_in_place_and_the_menu_stays() {
 /// close the app.
 fn asked_close(d: &mut Driver) -> bool {
     d.heard().iter().any(|m| m == "close-hint")
+}
+
+#[test]
+fn enter_on_a_choice_opens_its_full_list() {
+    let mut a = app();
+    a.d.keys("8\nenter");
+    assert!(!a.d.menu_open(), "the list stands in for the menu");
+    assert!(a.ids().is_empty(), "nothing changes until a pick");
+    // Esc goes back to the menu, unchanged.
+    a.d.keys("esc");
+    assert!(a.d.menu_open());
+    assert!(a.ids().is_empty());
+    // Medium is set, so the list opens on it: Down, Enter picks Large.
+    a.d.keys("enter\nfn+x\nenter");
+    assert_eq!(*a.log.borrow(), [(SIZE, Step::Nth(2))]);
+    assert!(!a.d.menu_open(), "a pick closes it all");
+    // A digit picks by place.
+    a.d.keys("8\nenter\n1");
+    assert_eq!(a.log.borrow().last(), Some(&(SIZE, Step::Nth(0))));
 }
 
 #[test]
@@ -202,7 +226,8 @@ fn after_an_action_the_menu_opens_at_the_top() {
     let mut a = app();
     a.d.keys("8\nfn+x\nenter\nfn+x\nenter");
     assert_eq!(a.ids(), [NIGHT, FIND]);
-    a.d.keys("8\nenter");
+    // Enter on the first row, Text size, opens its list: 1 picks Small.
+    a.d.keys("8\nenter\n1");
     assert_eq!(a.ids(), [NIGHT, FIND, SIZE], "the first row, not Find");
 }
 

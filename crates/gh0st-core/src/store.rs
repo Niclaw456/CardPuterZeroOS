@@ -157,7 +157,8 @@ pub struct App {
     pub summary: String,
     pub author: String,
     pub licence: String,
-    /// The deb on M5's GitHub release, and on their mirror in China.
+    /// The deb on M5's GitHub release, and on their mirror in China. A
+    /// catalog built from the China copy has the mirror's in both.
     pub url: String,
     pub cn_url: String,
     /// M5's four-letter share code.
@@ -221,6 +222,13 @@ impl Catalog {
 
     pub fn find(&self, package: &str) -> Option<&App> {
         self.apps.iter().find(|a| a.package == package)
+    }
+
+    /// Whether it was built from M5's China copy alone, with no GitHub URL.
+    pub fn from_china(&self) -> bool {
+        self.apps
+            .iter()
+            .any(|a| !a.cn_url.is_empty() && a.url == a.cn_url)
     }
 
     /// The categories in the order they first appear.
@@ -584,8 +592,7 @@ impl State {
     }
 }
 
-/// Where debs come from. The catalog names both; the SHA-256 pins the
-/// file either way.
+/// Which of M5's servers the list, its pictures and the debs come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mirror {
     /// China's mirror in a Chinese time zone, else GitHub.
@@ -610,14 +617,18 @@ impl Mirror {
         Mirror::ALL.into_iter().find(|m| m.word() == s)
     }
 
-    /// The deb's URL for `app` from this mirror, in `zone`.
-    pub fn url<'a>(self, app: &'a App, zone: &str) -> &'a str {
-        let china = match self {
+    /// Whether China's server goes first, in `zone`.
+    pub fn china(self, zone: &str) -> bool {
+        match self {
             Mirror::Auto => china_zone(zone),
             Mirror::GitHub => false,
             Mirror::China => true,
-        };
-        if china && !app.cn_url.is_empty() {
+        }
+    }
+
+    /// The deb's URL for `app` from this mirror, in `zone`.
+    pub fn url<'a>(self, app: &'a App, zone: &str) -> &'a str {
+        if self.china(zone) && !app.cn_url.is_empty() {
             &app.cn_url
         } else {
             &app.url

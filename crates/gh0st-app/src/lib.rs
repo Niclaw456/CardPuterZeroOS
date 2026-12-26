@@ -18,6 +18,7 @@ pub mod media;
 mod menu;
 mod nettool;
 mod page;
+mod picker;
 pub mod portal;
 mod run;
 mod runtime;

@@ -1,5 +1,6 @@
-//! Settings > Appearance > Home sort steps through home's sorts and saves
-//! each in config.json, where the shell reads it.
+//! Settings > Appearance > Home sort steps through home's sorts, or picks
+//! one from its list, and saves each in config.json, where the shell reads
+//! it.
 
 use gh0st_app::testing::Driver;
 use gh0st_core::apps::Sort;
@@ -26,7 +27,10 @@ fn home_sort_steps_both_ways_and_is_saved() {
     // Home sort is the second row, under Home layout.
     d.keys("down\nright");
     assert_eq!(sort(), Sort::Name);
+    // Enter lists all three: 3 picks Installed.
     d.keys("enter");
+    assert_eq!(sort(), Sort::Name, "a list, not a step");
+    d.keys("3");
     assert_eq!(sort(), Sort::Installed);
     d.keys("right");
     assert_eq!(sort(), Sort::Default, "past the last comes the first");

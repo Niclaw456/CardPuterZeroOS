@@ -141,6 +141,9 @@ pub enum KeyModel {
     Modal,
 }
 
+/// The Keys choice's options, in order.
+const KEY_MODELS: [KeyModel; 2] = [KeyModel::Modeless, KeyModel::Modal];
+
 impl KeyModel {
     fn word(self) -> &'static str {
         match self {
@@ -2296,6 +2299,7 @@ impl Editor {
             cmd::SIZE => {
                 let n = theme::TERM_TERMINUS.len();
                 self.size = match step {
+                    Step::Nth(i) => i.min(n - 1),
                     Step::Prev => self.size.saturating_sub(1),
                     _ => (self.size + 1).min(n - 1),
                 };
@@ -2314,10 +2318,15 @@ impl Editor {
                 cx.settings().set_bool(key::WRAP, self.wrap);
             }
             cmd::KEYS => {
-                self.model = match self.model {
-                    KeyModel::Modeless => KeyModel::Modal,
-                    KeyModel::Modal => KeyModel::Modeless,
+                let to = match step {
+                    Step::Nth(i) => KEY_MODELS.get(i).copied().unwrap_or(self.model),
+                    _ if self.model == KeyModel::Modal => KeyModel::Modeless,
+                    _ => KeyModel::Modal,
                 };
+                if to == self.model {
+                    return;
+                }
+                self.model = to;
                 cx.settings().set_str(
                     key::KEYS,
                     if self.model == KeyModel::Modal {
@@ -2851,14 +2860,22 @@ impl Page for Editor {
         ));
         c.group("View");
         let l = self.look();
+        let sizes = (0..theme::TERM_TERMINUS.len()).map(|i| {
+            let l = CellGrid::sized(i);
+            format!("{}x{}", l.cw, l.ch)
+        });
         c.add(
             Command::choice(cmd::SIZE, "Text size", format!("{}x{}", l.cw, l.ch))
+                .options(sizes)
                 .keys("Fn+r Fn+t")
                 .repeats(),
         );
         c.add(Command::toggle(cmd::NUMBERS, "Line numbers", self.numbers));
         c.add(Command::toggle(cmd::WRAP, "Wrap long lines", self.wrap));
-        c.add(Command::choice(cmd::KEYS, "Keys", self.model.word()));
+        c.add(
+            Command::choice(cmd::KEYS, "Keys", self.model.word())
+                .options(KEY_MODELS.map(KeyModel::word)),
+        );
         if self.files.len() > 1 {
             c.group("Open files");
             for i in 0..self.files.len() {

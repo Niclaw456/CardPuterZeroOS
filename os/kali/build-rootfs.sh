@@ -48,10 +48,12 @@ done < <(grep -E '^path-' "$OS/packages/gh0st-base/root/etc/dpkg/dpkg.cfg.d/50gh
 # The day of the build, not the commit: Kali's archive moves daily.
 date=$(date -u +%Y%m%d)
 name=kali-rootfs-$date.tar.zst
+# Recommends on, as in Kali's own images: kali-linux-core leaves
+# bash-completion, kali-tweaks and command-not-found to them.
 log "kali: mmdebstrap $suite ($include)"
 mmdebstrap --mode=root --variant=minbase --architectures=arm64 \
     --keyring="$keyring" \
-    --aptopt='APT::Install-Recommends "false"' \
+    --aptopt='APT::Install-Recommends "true"' \
     --aptopt='Acquire::Languages "none"' \
     "${dpkgopts[@]}" \
     --include="$include" \

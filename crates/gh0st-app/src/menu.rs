@@ -33,6 +33,8 @@ pub(crate) enum Out {
         close: bool,
     },
     Help,
+    /// Enter on a choice with options: its full list.
+    Choose(u32),
     /// Ask the shell to go home, as Fn+Tab does.
     Home,
     Quit,
@@ -137,6 +139,11 @@ impl Menu {
 
     fn selected(&self) -> Option<&Command> {
         self.rows.get(self.sel).map(|&i| &self.cmds.list[i])
+    }
+
+    /// Command `id`, for its full list.
+    pub fn command(&self, id: u32) -> Option<&Command> {
+        self.cmds.iter().find(|c| c.id == id)
     }
 
     pub fn selected_id(&self) -> Option<u32> {
@@ -253,6 +260,7 @@ impl Menu {
                 }
             }
             Kind::Toggle(_) => Out::Run { id, step, close },
+            Kind::Choice(_) if step == Step::Run && !c.options.is_empty() => Out::Choose(id),
             Kind::Choice(_) => Out::Run {
                 id,
                 step: if step == Step::Run { Step::Next } else { step },

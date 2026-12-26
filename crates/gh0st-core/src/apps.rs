@@ -4,11 +4,8 @@
 
 use crate::config::Config;
 use crate::desktop::{self, DesktopEntry};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
-/// Stock caps the list at 128 desktop apps.
-pub const MAX_APPS: usize = 128;
 
 pub struct Dirs {
     /// Ours, scanned first: Settings, the Store entry.
@@ -469,6 +466,9 @@ pub fn isolation(c: &crate::config::Config, app: &App, out: bool) -> Isolation {
             // Asked for in its desktop file, and granted in root's list.
             nettools: app.entry.permissions.contains(&"nettools")
                 && crate::nettools::granted(app.id()),
+            // Every app's sudo asks for the password, unless the user
+            // blocked it in root's list. Ours never ask.
+            root: !app.ours && !crate::root::blocked(app.id()),
         },
     }
 }
@@ -505,7 +505,8 @@ pub fn app_key(file: &str, leaf: &str) -> String {
 const HIDDEN_BY_DEFAULT: &[&str] = &["zclaw.desktop"];
 
 /// Stock's built-in order, by lower-case alphanumeric label, with the
-/// terminal app where stock had its CLI page.
+/// terminal app where stock had its CLI page, and our Keyboard before
+/// Keyboard Guide.
 const ORDER: &[&str] = &[
     "settings",
     "store",
@@ -519,6 +520,7 @@ const ORDER: &[&str] = &[
     "compass",
     "irremote",
     "irchat",
+    "keyboard",
     "keyboardguide",
     "factorytest",
     "gps",
@@ -567,6 +569,9 @@ pub fn scan_all(
     executable: impl Fn(&Path) -> bool + Copy,
 ) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
+    // Sets, not a pass over the list for each of hundreds of files.
+    let mut files_seen: HashSet<String> = HashSet::new();
+    let mut execs: HashSet<String> = HashSet::new();
     let mut seq = 0;
     for (dir, ours) in [(&dirs.ours, true), (&dirs.stock, false)] {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -582,7 +587,7 @@ pub fn scan_all(
         files.sort();
         for (file, path) in files {
             seq += 1;
-            if apps.iter().any(|a| a.file == file) {
+            if files_seen.contains(&file) {
                 continue;
             }
             let Some(entry) = std::fs::read_to_string(&path)
@@ -597,7 +602,7 @@ pub fn scan_all(
             if !entry.try_exec.is_empty() && !executable(Path::new(&entry.try_exec)) {
                 continue;
             }
-            if apps.iter().any(|a| a.entry.exec == entry.exec) {
+            if !execs.insert(entry.exec.clone()) {
                 continue;
             }
             let shown = match config.get_int(&stock_key(&file)) {
@@ -611,6 +616,7 @@ pub fn scan_all(
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(u64::MAX);
+            files_seen.insert(file.clone());
             apps.push(App {
                 file,
                 entry,
@@ -620,9 +626,6 @@ pub fn scan_all(
                 mtime,
                 seq,
             });
-            if apps.len() == MAX_APPS {
-                break;
-            }
         }
     }
     sort(&mut apps);
@@ -652,7 +655,7 @@ fn resolve_icon(icon: &str, root: &Path) -> IconRef {
 /// The stock order, then the rest oldest install first (the Store rewrites
 /// a `.desktop` on install, so mtime is install time).
 fn sort(apps: &mut [App]) {
-    apps.sort_by_key(|a| {
+    apps.sort_by_cached_key(|a| {
         let known = order_of(&a.entry.name).unwrap_or(usize::MAX);
         (known, a.mtime, a.seq)
     });
@@ -778,12 +781,19 @@ mod tests {
         let c = crate::config::Config::load(&path);
         let i = isolation(&c, &app, false);
         assert!(i.sandbox);
-        assert_eq!(i.grants, crate::sandbox::Grants::default());
+        assert_eq!(
+            i.grants,
+            crate::sandbox::Grants {
+                root: true,
+                ..Default::default()
+            },
+            "only its sudo may ask, for the password"
+        );
         assert!(!i.grants.input, "no app gets input methods unasked");
         assert!(!isolation(&c, &app, true).sandbox, "the user took it out");
         assert_eq!(exempt(&app, true), Some(Exempt::User));
 
-        // Sudo in Exec takes nothing out: sudo just fails in the sandbox.
+        // Sudo in Exec takes nothing out.
         let sudo = App::for_test(
             DesktopEntry {
                 exec: "sudo /opt/x/run".into(),
@@ -792,6 +802,9 @@ mod tests {
             false,
         );
         assert!(isolation(&c, &sudo, false).sandbox);
+        // Ours never get root.
+        let ours = App::for_test(entry.clone(), true);
+        assert!(!isolation(&c, &ours, false).grants.root);
 
         // The old key in settings.json, which any program of the user could
         // write, takes nothing out either.
@@ -892,6 +905,20 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_goes_right_before_keyboard_guide() {
+        let t = Tree::new("keyboard");
+        t.add("stock", "guide.desktop", "Keyboard Guide", "/bin/guide", "");
+        t.add("stock", "gps.desktop", "GPS", "/bin/gps", "");
+        t.add("stock", "compass.desktop", "Compass", "/bin/compass", "");
+        t.add("ours", "keyboard.desktop", "Keyboard", "/bin/keyboard", "");
+        let apps = scan_with(&t.dirs(), &Config::default(), |_| true);
+        assert_eq!(
+            names(&apps),
+            ["Compass", "Keyboard", "Keyboard Guide", "GPS"]
+        );
+    }
+
+    #[test]
     fn zclaw_is_hidden_until_switched_on_and_any_app_can_be_hidden() {
         let t = Tree::new("hidden");
         t.add("stock", "zclaw.desktop", "ZClaw", "/bin/zclaw", "");
@@ -903,6 +930,24 @@ mod tests {
         assert_eq!(names(&scan_with(&t.dirs(), &c, |_| true)), ["ZClaw"]);
         let all = scan_all(&t.dirs(), &c, |_| true);
         assert_eq!(all.iter().filter(|a| !a.shown).count(), 1, "Music, hidden");
+    }
+
+    #[test]
+    fn hundreds_of_apps_all_show() {
+        let t = Tree::new("many");
+        for i in 0..300 {
+            let file = format!("app{i:03}.desktop");
+            t.add(
+                "stock",
+                &file,
+                &format!("App {i}"),
+                &format!("/bin/app{i}"),
+                "",
+            );
+        }
+        let apps = scan_with(&t.dirs(), &Config::default(), |_| true);
+        assert_eq!(apps.len(), 300);
+        assert!(apps.iter().any(|a| a.file == "app299.desktop"));
     }
 
     #[test]

@@ -41,6 +41,7 @@ use gh0st_core::password::{self, Account, Tries};
 use gh0st_core::player::{self as playing, Playing, Verb};
 use gh0st_core::pointer::{self, Kind as PointerKind, Pointers};
 use gh0st_core::rfkill;
+use gh0st_core::root;
 use gh0st_core::rt;
 use gh0st_core::sandbox::{self, Cgroups};
 use gh0st_core::script::{Script, Step};
@@ -52,6 +53,7 @@ use gh0st_ui::display::{Display, Frames};
 use gh0st_ui::drm;
 use gh0st_ui::fb::{self, Framebuffer};
 use gh0st_ui::theme::{self, Theme, Tone};
+use gh0st_ui::toast::Toast;
 use gh0st_ui::wallpaper;
 use gh0st_ui::widgets::{self, BarSpot, Battery, Status, Visual};
 use gh0st_ui::{Canvas, Rect, snapshot};
@@ -79,6 +81,9 @@ const TOAST_MS: u64 = 1500;
 /// A notice stays a little longer: it has two parts to read.
 const NOTICE_TOAST_MS: u64 = 3000;
 const RESCAN_DEBOUNCE_MS: u64 = 300;
+/// dpkg's database: its status file is rewritten at the end of every run.
+#[cfg(target_os = "linux")]
+const DPKG_DIR: &str = "/var/lib/dpkg";
 /// The switcher's figures: the first CPU reading after this, then one every
 /// `STATS_MS`. Read only while the switcher shows. 250 ms is 100 ticks over
 /// four cores at `CLK_TCK` 100: whole percents, as shown.
@@ -130,6 +135,34 @@ enum Screen {
     Off,
     /// A keyring question, asked while the shell holds the keyboard.
     Prompt,
+}
+
+/// Why an app's sudo can't be asked about now: the lock, the dark, or
+/// another app in front. `front` is the stem of the app in front, or of
+/// the one a question parked.
+/// What the password prompt says of an app's sudo: one yes holds until
+/// the app closes. No command: the ask at launch, or `sudo -v`.
+fn root_reason(name: &str, command: &str) -> String {
+    if command.is_empty() {
+        format!("{name} wants root until it closes.")
+    } else {
+        format!("{name} wants root until it closes: {command}")
+    }
+}
+
+fn root_guard(
+    screen: Screen,
+    lock_holds: bool,
+    front: Option<&str>,
+    stem: &str,
+) -> Option<&'static str> {
+    match screen {
+        Screen::Locked => Some("the screen is locked"),
+        Screen::Off => Some("the screen is off"),
+        _ if lock_holds => Some("the screen is locked"),
+        _ if front != Some(stem) => Some("the app isn't in front"),
+        _ => None,
+    }
 }
 
 /// Where Esc on the switcher goes back to.
@@ -230,6 +263,8 @@ enum Wake {
     Notices,
     /// A Network tool started or ended.
     Tools,
+    /// A command started or ended as root (Root access).
+    Root,
 }
 
 /// A helper whose answer the shell is waiting for.
@@ -465,13 +500,18 @@ struct Shell {
     /// Network tools running now (`/run/gh0st-nettools`): the bar's mark,
     /// and the tool beside its app's name in the switcher.
     tools: Vec<nettools::Running>,
+    /// Commands running as root now (`/run/gh0st-root`): the bar's skull,
+    /// and "root" beside its app's name in the switcher.
+    rooted: Vec<root::Running>,
+    /// Where root's helper asks for an app's sudo password.
+    root_ask: Option<crate::rootask::Server>,
     clock: String,
     clock_at: u64,
     /// The next battery read while the screen is on.
     battery_at: u64,
     screen: Screen,
     dirty: bool,
-    toast: Option<(String, u64)>,
+    toast: Option<Toast>,
     dark_ms: Option<u64>,
     last_input: u64,
     tab_down: Option<u64>,
@@ -777,6 +817,8 @@ impl Shell {
             net: Net::None,
             bluetooth: false,
             tools: nettools::running(Path::new(nettools::JOBS)),
+            rooted: root::running(Path::new(root::JOBS)),
+            root_ask: None,
             clock: "--:--".into(),
             clock_at: 0,
             battery_at: 0,
@@ -895,6 +937,11 @@ impl Shell {
             let path = dir.join("gh0st-lock");
             s.tries = Tries::load(&path, password::boottime());
             s.tries_path = Some(path);
+            // Root's helper alone asks here, for an app's sudo.
+            match crate::rootask::Server::open(&dir.join(root::ASK), 0) {
+                Ok(r) => s.root_ask = Some(r),
+                Err(e) => eprintln!("gh0st shell: {}: {e}", root::ASK),
+            }
         }
         // A sim asks for its test's app; a device checks each helper.
         // A shell that stopped in the dark left Wi-Fi off.
@@ -1547,8 +1594,9 @@ impl Shell {
             }
             Which::Keyring => {
                 self.keyring_open = false;
-                self.prompts
-                    .retain(|o| matches!(o, Origin::Portal(..) | Origin::Launch(_)));
+                self.prompts.retain(|o| {
+                    matches!(o, Origin::Portal(..) | Origin::Launch(_) | Origin::Root(_))
+                });
             }
         }
         if self.screen == Screen::Prompt && self.prompts.is_empty() {
@@ -1759,6 +1807,12 @@ impl Shell {
                 }
                 Origin::Portal(id, verb) => self.answer_portal(id, verb, Answer::Deny),
                 Origin::Launch(file) => self.answer_launch(&file, None),
+                // Not the user's no: it doesn't count against the app.
+                Origin::Root(id) => {
+                    if let Some(r) = self.root_ask.as_mut() {
+                        r.busy(id, why);
+                    }
+                }
                 _ => {}
             }
             self.prompts.done();
@@ -1814,10 +1868,103 @@ impl Shell {
         }
     }
 
+    /// What root's helper said about an app's sudo.
+    fn root_asked(&mut self, e: crate::rootask::Event) {
+        use crate::rootask::Event;
+        if self.debug {
+            eprintln!("gh0st shell: root {e:?}");
+        }
+        match e {
+            Event::Ask {
+                id,
+                stem,
+                retry,
+                command,
+            } => {
+                // Asked only of a user looking at the app that asks: a
+                // sudo from behind, or under the lock, fails at once.
+                let front = if self.screen == Screen::Prompt {
+                    self.prompt_app.as_deref()
+                } else {
+                    self.tasks.front().map(|t| t.id.as_str())
+                };
+                let front = front.map(|f| f.strip_suffix(".desktop").unwrap_or(f));
+                if let Some(why) = root_guard(self.screen, self.lock_holds(), front, &stem) {
+                    if let Some(r) = self.root_ask.as_mut() {
+                        r.busy(id, why);
+                    }
+                    return;
+                }
+                let name = self
+                    .apps
+                    .iter()
+                    .find(|a| a.id() == stem)
+                    .map_or(stem.clone(), |a| a.entry.name.clone());
+                self.prompts.push(Ask {
+                    origin: Origin::Root(id),
+                    kind: Kind::Password {
+                        reason: root_reason(&name, &command),
+                        retry,
+                    },
+                });
+                // Lit already (the guard): this only undims.
+                self.light_for_question();
+            }
+            Event::Done(id) | Event::Gone(id) => self.prompts.remove(&Origin::Root(id)),
+            Event::Locked(id, secs) => {
+                self.prompts.remove(&Origin::Root(id));
+                self.toast(format!("Too many tries: wait {secs} s"));
+            }
+        }
+        if self.screen == Screen::Prompt && self.prompts.is_empty() {
+            self.prompt_leave();
+        }
+        self.dirty = true;
+    }
+
+    /// Root's questions go when the screen locks or goes dark: an app's
+    /// sudo is asked only of a user looking at it.
+    fn drop_root_asks(&mut self, why: &str) {
+        let ids = self.prompts.roots();
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(r) = self.root_ask.as_mut() {
+            for &id in &ids {
+                r.busy(id, why);
+            }
+        }
+        self.prompts.retain(|o| !matches!(o, Origin::Root(_)));
+        self.dirty = true;
+    }
+
+    /// The user's word on an app's sudo: the password, or no.
+    fn answer_root(&mut self, id: u64, pw: Option<&[u8]>) {
+        if let Some(r) = self.root_ask.as_mut() {
+            r.answer(id, pw);
+        }
+    }
+
     fn prompt_key(&mut self, k: &Key, now: u64) {
         match self.prompts.key(k, now) {
             prompt::Action::None => {}
             prompt::Action::Redraw => self.dirty = true,
+            // Root's helper checks it, with its own waits.
+            prompt::Action::Check(mut pw)
+                if matches!(
+                    self.prompts.current(),
+                    Some(Ask {
+                        origin: Origin::Root(_),
+                        ..
+                    })
+                ) =>
+            {
+                if let Some(Origin::Root(id)) = self.prompts.current().map(|a| a.origin.clone()) {
+                    self.answer_root(id, Some(&pw));
+                }
+                password::wipe(&mut pw);
+                self.dirty = true;
+            }
             prompt::Action::Check(mut pw) => {
                 if self.tries.wait(password::boottime()) > 0 {
                     password::wipe(&mut pw);
@@ -1862,6 +2009,7 @@ impl Shell {
                     }
                     Origin::Portal(id, verb) => self.answer_portal(id, verb, Answer::Deny),
                     Origin::Launch(file) => self.answer_launch(&file, Some(Answer::Deny)),
+                    Origin::Root(id) => self.answer_root(id, None),
                     _ => {}
                 }
                 if let Some(mut old) = self.prompt_input.take() {
@@ -2101,7 +2249,7 @@ impl Shell {
             })
             .collect();
         self.apps = apps;
-        let live: Vec<&PathBuf> = self
+        let live: std::collections::HashSet<&PathBuf> = self
             .apps
             .iter()
             .filter_map(|a| match &a.icon {
@@ -2123,7 +2271,7 @@ impl Shell {
         {
             return Some(p.clone());
         }
-        let Ok(Icon::Picture(p)) = Icon::picture(path, &self.t) else {
+        let Ok(Icon::Picture(p)) = Icon::picture(path) else {
             return None;
         };
         self.pictures.insert(path.to_path_buf(), (mtime, p.clone()));
@@ -2200,7 +2348,7 @@ impl Shell {
         self.clock = clock;
         self.clock_at = at;
         self.battery = self.battery_dir.as_deref().and_then(battery::sample);
-        self.net = status::network(Path::new("/sys/class/net"), Path::new("/proc/net/wireless"));
+        self.net = status::network();
         self.bluetooth = status::bluetooth();
         let before = self.low.warning();
         let w = self.low.update(self.battery, rt::now_ms());
@@ -2276,7 +2424,7 @@ impl Shell {
                 self.polls_battery().then_some(self.battery_at),
                 // Over an app no shell key repeats, so no repeat wakeups.
                 (!app).then(|| self.kb.repeat_at()).flatten(),
-                self.toast.as_ref().map(|t| t.1),
+                self.toast.as_ref().map(Toast::next_at),
                 (!app)
                     .then_some(self.tab_down.map(|t| t + LOCK_HOLD_MS))
                     .flatten(),
@@ -2362,6 +2510,9 @@ impl Shell {
             self.media.fds(&mut media_fds);
             let media_at = fds.len();
             fds.extend(media_fds.iter().map(|&fd| rt::pollfd(fd)));
+            let root_fds = self.root_ask.as_ref().map(|r| r.fds()).unwrap_or_default();
+            let root_at = fds.len();
+            fds.extend(root_fds.iter().map(|&fd| rt::pollfd(fd)));
             if let Err(e) = rt::wait(&mut fds, deadline) {
                 eprintln!("gh0st shell: poll: {e}");
                 return 1;
@@ -2380,9 +2531,20 @@ impl Shell {
                 for sig in self.signals.drain() {
                     match sig {
                         libc::SIGCHLD => self.reap(),
-                        libc::SIGHUP => self.rescan(),
-                        // `pkill -USR1 gh0st`: a screenshot without a key,
-                        // for checking the panel over SSH.
+                        // Another program changed the settings or the apps.
+                        // How to send it: docs/apps.md, Config.
+                        libc::SIGHUP => {
+                            let dark = self.dark_ms;
+                            self.reload_config();
+                            // The full new timeout from here, not at once.
+                            if self.dark_ms != dark {
+                                self.last_input = now;
+                                self.undim();
+                            }
+                            self.rescan();
+                        }
+                        // A screenshot without a key, for checking the panel
+                        // over SSH. Sent as SIGHUP is.
                         libc::SIGUSR1 => {
                             let _ = self.screenshot();
                         }
@@ -2402,7 +2564,7 @@ impl Shell {
                 }
             }
             let (mut apps_changed, mut status_changed, mut notices_changed) = (false, false, false);
-            let mut tools_changed = false;
+            let (mut tools_changed, mut root_changed) = (false, false);
             for (i, (wake, w)) in self.watches.iter().enumerate() {
                 if rt::readable(&fds[2 + i]) && w.drain() {
                     match wake {
@@ -2410,6 +2572,7 @@ impl Shell {
                         Wake::Status => status_changed = true,
                         Wake::Notices => notices_changed = true,
                         Wake::Tools => tools_changed = true,
+                        Wake::Root => root_changed = true,
                     }
                 }
             }
@@ -2418,6 +2581,10 @@ impl Shell {
             }
             if tools_changed {
                 self.tools = nettools::running(Path::new(nettools::JOBS));
+                self.dirty = true;
+            }
+            if root_changed {
+                self.rooted = root::running(Path::new(root::JOBS));
                 self.dirty = true;
             }
             if apps_changed {
@@ -2455,6 +2622,17 @@ impl Shell {
             }
             for e in media_keys.drain(..) {
                 self.on_media_key(e, now);
+            }
+            if fds[root_at..].iter().any(rt::readable) {
+                let ready: Vec<bool> = fds[root_at..].iter().map(rt::readable).collect();
+                let events = self
+                    .root_ask
+                    .as_mut()
+                    .map(|r| r.ready(&ready))
+                    .unwrap_or_default();
+                for e in events {
+                    self.root_asked(e);
+                }
             }
             steps.clear();
             self.input.steps(now, rt::readable(&fds[0]), &mut steps);
@@ -2694,7 +2872,13 @@ impl Shell {
             }
         }
         let app = self.app_front();
-        if self.toast.as_ref().is_some_and(|t| now >= t.1) {
+        if self.toast.as_mut().is_some_and(|t| t.roll(now)) {
+            if self.popup.is_some() {
+                self.show_popup();
+            }
+            self.dirty = true;
+        }
+        if self.toast.as_ref().is_some_and(|t| now >= t.until()) {
             self.toast = None;
             self.level = None;
             self.toast_notice = None;
@@ -3042,6 +3226,7 @@ impl Shell {
             net: self.net,
             bluetooth: self.bluetooth,
             tools: !self.tools.is_empty(),
+            root: !self.rooted.is_empty(),
             notices: self.notices.len().min(u8::MAX as usize) as u8,
         }
     }
@@ -3069,12 +3254,20 @@ impl Shell {
         self.popup = Some(o);
     }
 
-    fn show_popup(&mut self, text: &str) {
+    /// The toast over the app in front, if one is.
+    fn show_popup(&mut self) {
+        if !self.app_front() {
+            return;
+        }
         let t = self.t;
+        let Some(toast) = self.toast.take() else {
+            return;
+        };
         self.set_popup(|c| {
             let bottom = t.m.height - t.m.hint_h;
-            widgets::toast(c, &t, bottom, gh0st_ui::theme::Tone::Info, text, None)
+            toast.draw(c, &t, bottom, Tone::Info)
         });
+        self.toast = Some(toast);
     }
 
     /// When the screen goes dark if no key comes first. Never while an
@@ -3231,6 +3424,7 @@ impl Shell {
         if self.debug {
             eprintln!("gh0st shell: dark");
         }
+        self.drop_root_asks("the screen is off");
         // Gone before the panel goes black, and hidden at the wake.
         self.cursor.hide();
         self.sync_cursor(rt::now_ms());
@@ -3413,6 +3607,7 @@ impl Shell {
         if self.debug {
             eprintln!("gh0st shell: locked");
         }
+        self.drop_root_asks("the screen is locked");
         // Nothing queued before the lock may run past it.
         self.pending = None;
         self.services.tell(&ToDaemon::Lock);
@@ -4030,7 +4225,7 @@ impl Shell {
             });
         }
         self.level = None;
-        self.toast = Some((String::new(), rt::now_ms() + NOTICE_TOAST_MS));
+        self.toast = Some(Toast::new(&self.t, "", rt::now_ms(), NOTICE_TOAST_MS));
         self.toast_notice = Some(row);
         self.dirty = true;
     }
@@ -4197,8 +4392,8 @@ impl Shell {
             return;
         }
         match k.nav(true) {
-            Some(keys::Nav::Up) => self.panel.move_by(-1),
-            Some(keys::Nav::Down) => self.panel.move_by(1),
+            Some(keys::Nav::Up) => self.panel.move_by(&self.t, -1),
+            Some(keys::Nav::Down) => self.panel.move_by(&self.t, 1),
             Some(_) => return,
             None if k.state != State::Press => return,
             None if k.is(code::BACKSPACE) || k.ch == Some('8') => {
@@ -4239,6 +4434,19 @@ impl Shell {
         if let Some(card) = self.home_menu.as_ref().and_then(|m| m.card.as_ref()) {
             card.draw(&mut self.canvas, &t);
         }
+        if let Some(p) = self.home_menu.as_mut().and_then(|m| m.pick.as_mut()) {
+            let list = widgets::PickList {
+                title: p.act.title(),
+                options: &p.options,
+                sel: p.sel,
+                current: Some(p.current),
+                first: p.first,
+            };
+            let body = widgets::body(&t);
+            let (first, rows) = widgets::pick_list(&mut self.canvas, &t, body, &list, None);
+            self.canvas.set_clip(self.canvas.bounds());
+            (p.first, p.rows) = (first, rows);
+        }
     }
 
     /// Where home's menu lies on screen now.
@@ -4261,6 +4469,7 @@ impl Shell {
             target,
             folders: self.home.folders(),
             card: None,
+            pick: None,
         };
         m.select(sel, &self.t, MenuAct::ALL.len());
         self.home_menu = Some(m);
@@ -4272,6 +4481,7 @@ impl Shell {
         let mut bar = status_of("", self.battery, self.net, &[], None);
         bar.bluetooth = self.bluetooth;
         bar.tools = !self.tools.is_empty();
+        bar.root = !self.rooted.is_empty();
         let date = rt::date_text();
         let wait = self.tries.wait(password::boottime());
         let pw_on = self.lock_password;
@@ -4331,7 +4541,7 @@ impl Shell {
             self.set_popup(|c| widgets::level_bar(c, &t, icon, label, pct));
         }
         self.level = Some((icon, label, pct));
-        self.toast = Some((String::new(), rt::now_ms() + TOAST_MS));
+        self.toast = Some(Toast::new(&self.t, "", rt::now_ms(), TOAST_MS));
         self.dirty = true;
     }
 
@@ -4363,10 +4573,8 @@ impl Shell {
         }
         self.level = None;
         self.toast_notice = None;
-        if self.app_front() {
-            self.show_popup(&text);
-        }
-        self.toast = Some((text, rt::now_ms() + TOAST_MS));
+        self.toast = Some(Toast::new(&self.t, &text, rt::now_ms(), TOAST_MS));
+        self.show_popup();
         self.dirty = true;
     }
 
@@ -5098,7 +5306,8 @@ impl Shell {
                 self.home.top()
             }
             Screen::Switcher => self.switcher.top(),
-            Screen::Notices if !self.panel.is_empty() => self.panel.top(),
+            // The panel keeps its own.
+            Screen::Notices if !self.panel.is_empty() => 0,
             _ => return None,
         };
         Some(Swipe {
@@ -5156,7 +5365,7 @@ impl Shell {
         let (pitch, across) = match self.screen {
             Screen::Home => self.home.pitch(),
             Screen::Switcher => (self.switcher.pitch(), true),
-            Screen::Notices => (notices::Panel::pitch(&t), false),
+            Screen::Notices => (self.panel.pitch(&t), false),
             _ => return,
         };
         let d = if across { from.0 - x } else { from.1 - y };
@@ -5175,7 +5384,7 @@ impl Shell {
             }
             Screen::Home => self.home.scroll_to(top0, went),
             Screen::Switcher => self.switcher.scroll_to(top0, went),
-            Screen::Notices => self.panel.scroll_to(&t, top0, went),
+            Screen::Notices => self.panel.scroll_to(&t, went),
             _ => false,
         };
         if moved {
@@ -5232,6 +5441,24 @@ impl Shell {
                 }
                 Press::Nothing
             }
+            Screen::Home if self.menu_pick() && self.power.is_none() => {
+                let p = self.home_menu.as_mut().and_then(|m| m.pick.as_mut());
+                let at = p.and_then(|p| {
+                    let i = p.rows.iter().find(|(_, r)| r.contains(x, y))?.0;
+                    p.sel = i;
+                    Some(i)
+                });
+                match at {
+                    Some(i) => {
+                        self.dirty = true;
+                        Press::PickRow(i)
+                    }
+                    None => {
+                        self.pointer_tap(code::ESC, now);
+                        Press::Nothing
+                    }
+                }
+            }
             Screen::Home if self.home_menu.is_some() && self.power.is_none() => {
                 if let Some(i) = self.menu_place().row_at(x, y) {
                     let t = self.t;
@@ -5275,7 +5502,7 @@ impl Shell {
                 }
                 None => Press::Nothing,
             },
-            Screen::Notices => match self.panel.row_at(&self.t, x, y) {
+            Screen::Notices => match self.panel.press(&self.t, x, y) {
                 Some(i) => {
                     if self.panel.index() != i {
                         self.panel.select(i);
@@ -5348,6 +5575,16 @@ impl Shell {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
+            Press::PickRow(i) => {
+                let open = self.screen == Screen::Home && !self.app_front() && self.power.is_none();
+                let p = self.home_menu.as_ref().and_then(|m| m.pick.as_ref());
+                let on = p.is_some_and(|p| {
+                    p.sel == i && p.rows.iter().any(|(j, r)| *j == i && r.contains(x, y))
+                });
+                if open && on {
+                    self.pointer_tap(code::ENTER, now);
+                }
+            }
             Press::MenuRow(i) => {
                 let open = self.screen == Screen::Home && !self.app_front() && self.power.is_none();
                 let on = self.menu_place().row_at(x, y) == Some(i);
@@ -5369,7 +5606,7 @@ impl Shell {
             // Enter opens the notice's app and clears it.
             Press::Notice(i) => {
                 let on = self.screen == Screen::Notices && !self.app_front();
-                if on && self.panel.row_at(&self.t, x, y) == Some(i) && self.panel.index() == i {
+                if on && self.panel.on_pressed(x, y) && self.panel.index() == i {
                     self.pointer_tap(code::ENTER, now);
                 }
             }
@@ -5412,6 +5649,10 @@ impl Shell {
             .filter(|_| self.screen == Screen::Home)
         {
             Some(m) if m.card.is_some() => 0,
+            Some(HomeMenu { pick: Some(p), .. }) if n > 0 => {
+                p.options.len().saturating_sub(p.sel + 1)
+            }
+            Some(HomeMenu { pick: Some(p), .. }) => p.sel,
             Some(m) if n > 0 => MenuAct::ALL.len().saturating_sub(m.sel + 1),
             Some(m) => m.sel,
             None => usize::MAX,
@@ -5461,6 +5702,7 @@ impl Shell {
                 status.title = NOTICES_TITLE;
                 status.bluetooth = self.bluetooth;
                 status.tools = !self.tools.is_empty();
+                status.root = !self.rooted.is_empty();
                 status.notices = self.notices.len().min(u8::MAX as usize) as u8;
                 return find(widgets::status_spots(&self.t, &status))
                     .filter(|s| *s == BarSpot::Slot(0));
@@ -5476,6 +5718,7 @@ impl Shell {
         let mut status = status_of(&self.clock, self.battery, self.net, &dock, Some(front));
         status.bluetooth = self.bluetooth;
         status.tools = !self.tools.is_empty();
+        status.root = !self.rooted.is_empty();
         status.notices = self.notices.len().min(u8::MAX as usize) as u8;
         let folder = self
             .home
@@ -5743,6 +5986,10 @@ impl Shell {
             self.folder_card_key(&k);
             return;
         }
+        if self.menu_pick() {
+            self.pick_key(&k);
+            return;
+        }
         if k.state != State::Press && k.state != State::Repeat {
             return;
         }
@@ -5790,6 +6037,10 @@ impl Shell {
                 self.home_menu = None;
                 None
             }
+            None if k.is(code::ENTER) && matches!(here, MenuAct::Layout | MenuAct::Sort) => {
+                self.open_pick(here);
+                None
+            }
             None if k.is(code::ENTER) => Some(here),
             None if k.is(code::TAB) => Some(MenuAct::Lock),
             None => match k.ch {
@@ -5831,6 +6082,92 @@ impl Shell {
             MenuAct::Notices => self.open_notices(Screen::Home),
             MenuAct::Lock => self.lock_now(rt::now_ms()),
             MenuAct::Power => self.power = Some(Power::default()),
+        }
+    }
+
+    fn menu_pick(&self) -> bool {
+        self.home_menu.as_ref().is_some_and(|m| m.pick.is_some())
+    }
+
+    /// Layout's or Sort's full list over the menu, on the value set.
+    fn open_pick(&mut self, act: MenuAct) {
+        let (options, current) = match act {
+            MenuAct::Layout => {
+                let all = [Layout::Grid, Layout::List, Layout::Row];
+                let now = all.iter().position(|&l| l == self.home.layout());
+                (all.map(|l| l.label().to_string()).to_vec(), now)
+            }
+            _ => {
+                let all = [Sort::Default, Sort::Name, Sort::Installed];
+                let now = all.iter().position(|&s| s == self.home.sort());
+                (all.map(|s| s.label().to_string()).to_vec(), now)
+            }
+        };
+        let current = current.unwrap_or(0);
+        if let Some(m) = self.home_menu.as_mut() {
+            m.pick = Some(HomePick {
+                act,
+                options,
+                current,
+                sel: current,
+                first: 0,
+                rows: Vec::new(),
+            });
+        }
+        self.dirty = true;
+    }
+
+    /// Up and Down move, Enter or a digit picks, Esc goes back to the menu.
+    fn pick_key(&mut self, k: &Key) {
+        enum Out {
+            Stay,
+            Back,
+            Picked(usize),
+        }
+        if k.state != State::Press && k.state != State::Repeat {
+            return;
+        }
+        let Some(p) = self.home_menu.as_mut().and_then(|m| m.pick.as_mut()) else {
+            return;
+        };
+        let n = p.options.len();
+        let out = match k.nav(true) {
+            Some(keys::Nav::Up) => {
+                p.sel = (p.sel + n - 1) % n;
+                Out::Stay
+            }
+            Some(keys::Nav::Down) => {
+                p.sel = (p.sel + 1) % n;
+                Out::Stay
+            }
+            Some(_) => Out::Stay,
+            None if k.state == State::Repeat => Out::Stay,
+            None if k.is(code::ESC) || k.ch == Some('8') => Out::Back,
+            None if k.is(code::ENTER) => Out::Picked(p.sel),
+            None => match k.ch.and_then(|c| c.to_digit(10)) {
+                Some(d @ 1..=7) if (d as usize) <= n => Out::Picked(d as usize - 1),
+                _ => Out::Stay,
+            },
+        };
+        let (act, current) = (p.act, p.current);
+        self.dirty = true;
+        match out {
+            Out::Stay => {}
+            Out::Back => {
+                if let Some(m) = self.home_menu.as_mut() {
+                    m.pick = None;
+                }
+            }
+            // Back on home, the change in sight.
+            Out::Picked(i) => {
+                self.home_menu = None;
+                let d = i as i32 - current as i32;
+                match act {
+                    _ if d == 0 => {}
+                    MenuAct::Layout => self.step_layout(d),
+                    _ => self.step_sort(d),
+                }
+            }
         }
     }
 
@@ -6197,6 +6534,10 @@ impl Shell {
                 }
             }
         } else {
+            let mut argv = argv;
+            if !app.ours {
+                root::own_sudo(&mut argv);
+            }
             argv
         };
         let cgroup = self.cgroups.as_ref().and_then(|c| c.make(&stem));
@@ -6213,6 +6554,13 @@ impl Shell {
             if !b.is_empty() {
                 env.push(("LD_PRELOAD", sandbox::preload(&b)));
             }
+        }
+        // Outside a sandbox, our sudo comes first on its PATH, blocked or
+        // not: the helper refuses a blocked app, where the real sudo might
+        // not ask at all.
+        if !sandboxed && !app.ours {
+            let path = std::env::var("PATH").unwrap_or_else(|_| root::SECURE_PATH.into());
+            env.push(("PATH", format!("{}:{path}", root::SHIM_DIR)));
         }
         let extra = child::Extra {
             cgroup: cgroup.as_deref(),
@@ -6623,6 +6971,8 @@ impl Shell {
             let stem = c.id.strip_suffix(".desktop").unwrap_or(&c.id);
             if let Some(r) = self.tools.iter().find(|r| r.app == stem) {
                 c.name = format!("{} \u{b7} {}", c.name, r.tool);
+            } else if self.rooted.iter().any(|r| r.app == stem) {
+                c.name = format!("{} \u{b7} root", c.name);
             }
         }
         cards
@@ -6811,6 +7161,7 @@ impl Shell {
         let mut status = status_of(&clock, self.battery, self.net, &dock, front);
         status.bluetooth = self.bluetooth;
         status.tools = !self.tools.is_empty();
+        status.root = !self.rooted.is_empty();
         status.notices = self.notices.len().min(u8::MAX as usize) as u8;
         match self.screen {
             Screen::Locked => self.draw_lock(&clock),
@@ -6908,10 +7259,9 @@ impl Shell {
                     &row.name,
                     &row.notice.title,
                 );
-            } else if let Some((text, _)) = &self.toast {
+            } else if let Some(toast) = &self.toast {
                 let bottom = t.m.height - t.m.hint_h;
-                let info = gh0st_ui::theme::Tone::Info;
-                widgets::toast(&mut self.canvas, &t, bottom, info, text, None);
+                toast.draw(&mut self.canvas, &t, bottom, Tone::Info);
             }
         }
         let drawn = Instant::now();
@@ -7060,9 +7410,15 @@ fn sandbox_hint(id: &str, name: &str) {
         app: "settings".into(),
         tag: format!("sandbox-{tag}"),
         title: format!("{name} closed as it opened"),
-        body: format!(
-            "Its sandbox may be why. Settings > Apps > {name} turns Isolation off, with your password."
-        ),
+        body: if gh0st_core::root::blocked(stem) {
+            format!(
+                "Its Root access is Never, or its sandbox may be why: Settings > Apps > {name}."
+            )
+        } else {
+            format!(
+                "Its sandbox may be why. Settings > Apps > {name} turns Isolation off, with your password."
+            )
+        },
         tone: notify::Tone::Warning,
         time: notify::now_secs(),
         ..Notice::default()
@@ -7111,7 +7467,11 @@ fn stale_ask(retry: bool) -> Ask {
 
 #[cfg(target_os = "linux")]
 fn watches(d: &Dirs) -> Vec<(Wake, Watch)> {
-    let apps = Watch::dirs(&[d.ours.as_path(), d.stock.as_path()]).map(|w| (Wake::Apps, w));
+    // dpkg renames a package's files in archive order, so its desktop file
+    // can land before its Exec or icon. dpkg rewrites its status last, once
+    // every file is in place: that wakes a rescan which finds the app whole.
+    let apps = Watch::dirs(&[d.ours.as_path(), d.stock.as_path(), Path::new(DPKG_DIR)])
+        .map(|w| (Wake::Apps, w));
     let power = Watch::uevents().map(|w| (Wake::Status, w));
     let links = Watch::links().map(|w| (Wake::Status, w));
     // The apps' folder is made here, so it is there to watch.
@@ -7136,6 +7496,12 @@ fn watches(d: &Dirs) -> Vec<(Wake, Watch)> {
         && let Ok(w) = Watch::dirs(&[Path::new(nettools::JOBS)])
     {
         v.push((Wake::Tools, w));
+    }
+    // tmpfiles makes it at boot.
+    if Path::new(root::JOBS).is_dir()
+        && let Ok(w) = Watch::dirs(&[Path::new(root::JOBS)])
+    {
+        v.push((Wake::Root, w));
     }
     v
 }
@@ -7346,6 +7712,7 @@ struct BarKey {
     net: Net,
     bluetooth: bool,
     tools: bool,
+    root: bool,
     notices: u8,
 }
 
@@ -7384,6 +7751,7 @@ fn bar_status(k: &BarKey) -> Status<'_> {
     status.item = (!b.status.is_empty()).then_some((b.status.as_str(), tone));
     status.bluetooth = k.bluetooth;
     status.tools = k.tools;
+    status.root = k.root;
     status.notices = k.notices;
     status
 }
@@ -7411,12 +7779,14 @@ fn status_of<'a>(
         }),
         net: match net {
             Net::None => widgets::Net::None,
+            Net::Off => widgets::Net::Off,
             Net::Wifi(l) => widgets::Net::Wifi(l),
             Net::Ethernet => widgets::Net::Ethernet,
             Net::Hotspot => widgets::Net::Hotspot,
         },
         bluetooth: false,
         tools: false,
+        root: false,
         notices: 0,
     }
 }
@@ -7473,6 +7843,41 @@ fn parse_volume(s: &str) -> Option<(u8, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_is_asked_for_the_run() {
+        assert_eq!(
+            root_reason("Zero Net Mon", ""),
+            "Zero Net Mon wants root until it closes."
+        );
+        assert_eq!(
+            root_reason("NFC", "M5CardputerZero-Cap-CC1101-NFC"),
+            "NFC wants root until it closes: M5CardputerZero-Cap-CC1101-NFC"
+        );
+    }
+
+    #[test]
+    fn root_asks_only_a_user_looking_at_the_app() {
+        let g = |screen, lock, front| root_guard(screen, lock, front, "zero-net-mon");
+        let me = Some("zero-net-mon");
+        assert_eq!(g(Screen::Home, false, me), None, "the app in front");
+        assert_eq!(g(Screen::Prompt, false, me), None, "parked by its own ask");
+        assert_eq!(g(Screen::Locked, false, me), Some("the screen is locked"));
+        assert_eq!(g(Screen::Off, false, me), Some("the screen is off"));
+        assert_eq!(
+            g(Screen::Home, true, me),
+            Some("the screen is locked"),
+            "a lock not yet passed"
+        );
+        assert_eq!(
+            g(Screen::Home, false, Some("other")),
+            Some("the app isn't in front")
+        );
+        assert_eq!(
+            g(Screen::Switcher, false, None),
+            Some("the app isn't in front")
+        );
+    }
 
     #[test]
     fn an_apps_lock_locks_once_over_the_app_or_at_once() {
@@ -7611,6 +8016,14 @@ impl MenuAct {
     fn row(self) -> usize {
         MenuAct::ALL.iter().position(|&a| a == self).unwrap_or(0)
     }
+
+    /// The heading of its full list.
+    fn title(self) -> &'static str {
+        match self {
+            MenuAct::Layout => "Layout",
+            _ => "Sort",
+        }
+    }
 }
 
 /// Home's menu, open on 8.
@@ -7626,6 +8039,20 @@ struct HomeMenu {
     folders: Vec<String>,
     /// The folder's name, typed on a card over the menu.
     card: Option<FolderCard>,
+    /// Layout's or Sort's full list, over the menu.
+    pick: Option<HomePick>,
+}
+
+/// A choice of home's menu with every value listed, open on Enter.
+struct HomePick {
+    act: MenuAct,
+    options: Vec<String>,
+    /// The value set.
+    current: usize,
+    sel: usize,
+    first: usize,
+    /// Where each shown row was drawn, for a pointer.
+    rows: Vec<(usize, Rect)>,
 }
 
 impl HomeMenu {

@@ -9,9 +9,11 @@
 //! Both env vars are optional.
 
 use gh0st_core::keys::{Key, State, code};
+use gh0st_core::notify::Notice;
 use gh0st_core::player::Playing;
 use gh0st_core::usage::{AppUsage, SystemUsage};
 use gh0st_shell::home::{self, Entry, Home, Icon, Layout, Size};
+use gh0st_shell::notices;
 use gh0st_shell::power::Power;
 use gh0st_shell::prompt::{self, Ask, Kind, Origin};
 use gh0st_shell::switcher::{self, Card, Switcher};
@@ -21,13 +23,17 @@ use gh0st_ui::geom::Rect;
 use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::snapshot::write_png;
 use gh0st_ui::theme::{self, Theme, Tone};
+use gh0st_ui::toast::Toast;
 use gh0st_ui::wallpaper;
 use gh0st_ui::widgets::{self, Battery, Net, Status, Visual};
 use std::path::{Path, PathBuf};
 
-fn entries(t: &Theme, stock: Option<&Path>) -> Vec<Entry> {
+/// The notifications' clock.
+const NOW: u64 = 1_800_000_000;
+
+fn entries(stock: Option<&Path>) -> Vec<Entry> {
     let png = |file: &str, tint: usize| match stock
-        .map(|s| Icon::picture(&s.join("share/images").join(file), t))
+        .map(|s| Icon::picture(&s.join("share/images").join(file)))
     {
         Some(Ok(icon)) => icon,
         _ => Icon::Letter { tint },
@@ -87,6 +93,7 @@ fn status<'a>(dock: &'a [Visual<'a>], front: Option<usize>, title: &'a str) -> S
         net: Net::Wifi(3),
         bluetooth: true,
         tools: false,
+        root: false,
         notices: 0,
     }
 }
@@ -114,8 +121,8 @@ fn new_canvas(t: &Theme) -> Canvas {
 }
 
 /// Two apps left open: Music and the terminal.
-fn open_apps(t: &Theme, stock: Option<&Path>, n: usize) -> Vec<Card> {
-    let all = entries(t, stock);
+fn open_apps(stock: Option<&Path>, n: usize) -> Vec<Card> {
+    let all = entries(stock);
     let pick = ["Music", "Terminal", "Files", "Camera", "Recorder", "Store"];
     pick.iter()
         .take(n)
@@ -141,7 +148,7 @@ fn pins() -> Vec<String> {
 }
 
 fn home(t: &Theme, stock: Option<&Path>, layout: Layout, search: Option<&str>) -> Canvas {
-    let mut h = Home::new(entries(t, stock), &pins(), layout, t);
+    let mut h = Home::new(entries(stock), &pins(), layout, t);
     match search {
         Some(q) => {
             h.start_search();
@@ -149,7 +156,7 @@ fn home(t: &Theme, stock: Option<&Path>, layout: Layout, search: Option<&str>) -
         }
         None => h.select(1),
     }
-    let apps = open_apps(t, stock, 2);
+    let apps = open_apps(stock, 2);
     let d = dock(t, &apps);
     let mut c = new_canvas(t);
     h.draw(&mut c, t, &status(&d, Some(0), ""), 0);
@@ -158,7 +165,7 @@ fn home(t: &Theme, stock: Option<&Path>, layout: Layout, search: Option<&str>) -
 
 /// Search with the caret moved back into the query, to fix a letter.
 fn home_caret(t: &Theme, stock: Option<&Path>) -> Canvas {
-    let mut h = Home::new(entries(t, stock), &pins(), Layout::List, t);
+    let mut h = Home::new(entries(stock), &pins(), Layout::List, t);
     h.start_search();
     "recrd".chars().for_each(|ch| h.type_char(ch));
     let left = Key {
@@ -173,7 +180,7 @@ fn home_caret(t: &Theme, stock: Option<&Path>) -> Canvas {
     };
     h.search_key(&left);
     h.search_key(&left);
-    let apps = open_apps(t, stock, 2);
+    let apps = open_apps(stock, 2);
     let d = dock(t, &apps);
     let mut c = new_canvas(t);
     h.draw(&mut c, t, &status(&d, Some(0), ""), 0);
@@ -183,7 +190,7 @@ fn home_caret(t: &Theme, stock: Option<&Path>) -> Canvas {
 /// Home with Camera, Music and Recorder in a Media folder, the folder and
 /// Music pinned: the folder's tile selected, or the folder open.
 fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canvas {
-    let mut all = entries(t, stock);
+    let mut all = entries(stock);
     for e in &mut all {
         if ["Camera", "Music", "Recorder"].contains(&e.name.as_str()) {
             e.folder = "Media".into();
@@ -198,7 +205,7 @@ fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canva
         h.settle(1000);
         h.select(1);
     }
-    let apps = open_apps(t, stock, 2);
+    let apps = open_apps(stock, 2);
     let d = dock(t, &apps);
     let mut c = new_canvas(t);
     h.draw(&mut c, t, &status(&d, Some(0), ""), 0);
@@ -206,7 +213,7 @@ fn folders(t: &Theme, stock: Option<&Path>, layout: Layout, open: bool) -> Canva
 }
 
 fn charging(t: &Theme, stock: Option<&Path>, percent: u8) -> Canvas {
-    let mut h = Home::new(entries(t, stock), &pins(), Layout::Grid, t);
+    let mut h = Home::new(entries(stock), &pins(), Layout::Grid, t);
     h.select(1);
     let mut s = status(&[], Some(0), "");
     s.battery = Some(Battery {
@@ -220,7 +227,7 @@ fn charging(t: &Theme, stock: Option<&Path>, percent: u8) -> Canvas {
 
 fn switcher_scene(t: &Theme, stock: Option<&Path>, n: usize, at: usize) -> Canvas {
     let mut s = Switcher::new(t);
-    let mut apps = open_apps(t, stock, n);
+    let mut apps = open_apps(stock, n);
     if n > 3 {
         apps[2].state = switcher::State::Closing;
     }
@@ -536,6 +543,70 @@ fn main() {
     println!("wrote {}", out.display());
 }
 
+/// The notifications with the cursor on notice `at`, its text `pages` down.
+fn notices_scene(t: &Theme, stock: Option<&Path>, at: usize, pages: usize) -> Canvas {
+    let all = entries(stock);
+    let row = |app: &str, title: &str, body: &str, ago: u64| {
+        let e = all.iter().find(|e| e.name == app).unwrap_or(&all[0]);
+        notices::Row {
+            notice: Notice {
+                app: e.id.clone(),
+                tag: "t".into(),
+                title: title.into(),
+                body: body.into(),
+                time: NOW - ago,
+                ..Notice::default()
+            },
+            name: e.name.clone(),
+            icon: e.icon.clone(),
+        }
+    };
+    let mut p = notices::Panel::default();
+    p.set(vec![
+        row(
+            "Terminal",
+            "Scan stopped",
+            "nmap is not installed in Kali yet. Run gh0st kali install in the \
+             Terminal, then start the scan again.",
+            240,
+        ),
+        row("Recorder", "Saved", "Interview 3, 12 min", 1500),
+        row(
+            "备忘录",
+            "Shared note from the office",
+            "The workshop moves to Thursday at ten. Bring the board, the \
+             charger and two spare cards. We start with the radio tests, so \
+             please update both units the evening before and check that they \
+             pair. 午饭在二楼的食堂，下午两点继续。The notes are in \
+             /home/pi/Documents/workshop/2026-12/agenda-and-notes-final.md",
+            7300,
+        ),
+        row("Music", "Library ready", "214 songs", 90_000),
+    ]);
+    p.select(at);
+    for _ in 0..pages {
+        p.move_by(t, 1);
+    }
+    let mut c = new_canvas(t);
+    let s = Status {
+        icon: "bell",
+        notices: 4,
+        ..status(&[], None, "Notifications")
+    };
+    p.draw(&mut c, t, &s, NOW);
+    c
+}
+
+/// A toast too long for its card, over the notice it is the colour of.
+fn long_toast(t: &Theme, stock: Option<&Path>) -> Canvas {
+    let mut c = notices_scene(t, stock, 0, 0);
+    let text = "Can't open the recording: the card was taken out while it was \
+                being saved. Put it back in and try again.";
+    let bottom = t.m.height - t.m.hint_h;
+    Toast::new(t, text, 0, 1500).draw(&mut c, t, bottom, Tone::Critical);
+    c
+}
+
 /// The mockups are the fixtures: every screen, every palette, under the
 /// design lint.
 #[test]
@@ -571,6 +642,10 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
             ("home-folders-list", folders(&t, stock, Layout::List, false)),
             ("home-folder-open", folders(&t, stock, Layout::Grid, true)),
             ("switcher", switcher_scene(&t, stock, 2, 1)),
+            ("notices", notices_scene(&t, stock, 1, 0)),
+            ("notices-long", notices_scene(&t, stock, 0, 0)),
+            ("notices-scrolled", notices_scene(&t, stock, 2, 1)),
+            ("notices-toast", long_toast(&t, stock)),
             ("boot", boot(&t, Some(96))),
             ("boot-rest", boot(&t, None)),
             ("lock", lock(&t, None, true, None)),
@@ -745,6 +820,18 @@ fn scenes(palette: theme::Palette, stock: Option<&Path>, all: bool) -> Vec<(&'st
                 (
                     "prompt-stale",
                     ask(&t, Origin::Stale, password(""), 3, false, false),
+                ),
+                // An app runs sudo.
+                (
+                    "prompt-root",
+                    ask(
+                        &t,
+                        Origin::Root(1),
+                        password("Zero Net Mon wants to run: zero-net-mon-wifiscan scan wlan1"),
+                        4,
+                        false,
+                        false,
+                    ),
                 ),
             ]);
         }

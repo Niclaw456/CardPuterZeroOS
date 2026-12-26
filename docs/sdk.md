@@ -394,11 +394,19 @@ Three kinds of command:
 |---|---|---|
 | `Command::action` | Label, keys on the right. A chevron with `.opens()` | Run it. From the menu, the menu closes first |
 | `Command::toggle` | A switch | Flip it in place: the menu stays open |
-| `Command::choice` | `‹ value ›` | Left and Right step it in place. Enter steps forward |
+| `Command::choice` | `‹ value ›` | Left and Right step it in place. Enter lists every value, given `.options` |
 
 The page hears each one in `command(id, step, cx)`. `step` is `Run` for an
 action, `Prev` or `Next` for a toggle or a choice, and `Nth(n)` for a key
-from a range such as `1-9`. A toggle flips on any step.
+from a range such as `1-9` or a pick from a choice's list. A toggle flips
+on any step.
+
+`.options(["Small", "Medium", "Large"])` gives a choice all its values, in
+order, named as its value is. Enter on its menu row then opens the full
+list over the menu, the value set checked. Up and Down move, Enter or a
+digit from 1 to 7 picks, and Esc or 8 goes back to the menu with nothing
+changed. Without
+options Enter steps forward.
 
 ```rust
 use gh0st_app::prelude::*;
@@ -422,8 +430,12 @@ impl Page for Reader {
 
     fn commands(&self, c: &mut Commands) {
         c.group("View");
-        // One row, two keys: r steps back, t forward.
-        c.add(Command::choice(SIZE, "Text size", SIZES[self.size]).keys("r t"));
+        // One row, two keys: r steps back, t forward. Enter lists all three.
+        c.add(
+            Command::choice(SIZE, "Text size", SIZES[self.size])
+                .keys("r t")
+                .options(SIZES.iter().copied()),
+        );
         c.add(Command::toggle(NIGHT, "Night", self.night).keys("b"));
         // A menu row, the n key, and a chip over 5.
         c.add(Command::action(FIND, "Find").keys("n").chip(5, "search", "Find").opens());
@@ -434,6 +446,7 @@ impl Page for Reader {
     fn command(&mut self, id: u32, step: Step, _: &mut Cx) {
         match (id, step) {
             (SIZE, Step::Prev) => self.size = self.size.saturating_sub(1),
+            (SIZE, Step::Nth(n)) => self.size = n.min(SIZES.len() - 1),
             (SIZE, _) => self.size = (self.size + 1).min(SIZES.len() - 1),
             (NIGHT, _) => self.night = !self.night,
             _ => {}
@@ -659,7 +672,7 @@ scrolls to keep the selection in view.
 |---|---|
 | `Row::link(label)` | A chevron. `.value("80%")` adds the current value |
 | `Row::toggle(label, on)` | A switch |
-| `Row::choice(label, value)` | The value between arrows, stepped with Left and Right |
+| `Row::choice(label, value)` | The value between arrows, stepped with Left and Right. On Enter, `cx.choose` lists every value |
 | `Row::info(label, value)` | A value, read only |
 | `Row::level(label, percent)` | A bar and a percent, stepped with Left and Right |
 | `Row::pick(label, picked)` | A check on the one picked, in a list of choices |
@@ -929,7 +942,7 @@ as leave the query room. A page that takes raw keys types the query with
 `score` takes the fields to search, best first: a match in a later field
 ranks one step lower. It ranks a match at the start of a field first, then
 at the start of a word, then anywhere, then the letters in order. Home
-ranks the same way.
+ranks the same way, and settles ties itself (`docs/design.md`).
 
 ### Long text and app lists
 
@@ -1171,7 +1184,8 @@ app follows the palette the user picks in Settings, custom schemes included:
 `theme().c.fg`, `.muted`, `.accent`, `.surface`, `.border`, `.c.soft()`,
 `.c.disabled()`, and a tone's colour with `.c.tone(Tone::Warning)`.
 `design.md` lists every role. `cx.toast_tone(Tone::Ok, "Saved")` gives a
-toast a tone.
+toast a tone. A toast wraps and stays longer for each line, but it is cut
+past six: put more in a dialog or a notice.
 
 `canvas.blit565(x, y, w, h, stride, &px)` copies RGB565 pixels as they are,
 clipped, a row at a time: a camera frame or a video. It is the fast path;

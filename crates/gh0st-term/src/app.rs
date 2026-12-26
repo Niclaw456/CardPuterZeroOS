@@ -120,6 +120,9 @@ impl Layout {
     }
 }
 
+/// The Grid choice's options, in order.
+const LAYOUTS: [Layout; 2] = [Layout::Magnify, Layout::Fit];
+
 /// Command ids.
 mod cmd {
     pub const SCROLL_MODE: u32 = 1;
@@ -354,7 +357,12 @@ impl Term {
 
     /// The grid size, by layout.
     fn grid_size(&self) -> (usize, usize) {
-        match self.layout {
+        self.grid_for(self.layout)
+    }
+
+    /// The grid `layout` would give at the current text size.
+    fn grid_for(&self, layout: Layout) -> (usize, usize) {
+        match layout {
             Layout::Fit => {
                 let (cols, rows) = self.look().fit(self.area.w, self.area.h);
                 (cols.max(2), rows)
@@ -696,11 +704,11 @@ impl Term {
     }
 
     /// Magnify or fit.
-    fn next_layout(&mut self, cx: &mut Cx) {
-        self.layout = match self.layout {
-            Layout::Magnify => Layout::Fit,
-            Layout::Fit => Layout::Magnify,
-        };
+    fn set_layout(&mut self, layout: Layout, cx: &mut Cx) {
+        if layout == self.layout {
+            return;
+        }
+        self.layout = layout;
         self.relayout(cx);
         cx.settings().set_str(key::MODE, self.layout.key());
         let (c, r) = self.grid_size();
@@ -753,9 +761,22 @@ impl Term {
                 }
             }
             cmd::SCROLL_MODE | cmd::DONE => self.leave_view(cx),
-            cmd::SIZE | cmd::TYPED_SIZE if back => self.zoom_to(self.zoom.saturating_sub(1), cx),
-            cmd::SIZE | cmd::TYPED_SIZE => self.zoom_to(self.zoom + 1, cx),
-            cmd::LAYOUT => self.next_layout(cx),
+            cmd::SIZE | cmd::TYPED_SIZE => {
+                let to = match step {
+                    Step::Nth(i) => i,
+                    Step::Prev => self.zoom.saturating_sub(1),
+                    _ => self.zoom + 1,
+                };
+                self.zoom_to(to, cx);
+            }
+            cmd::LAYOUT => {
+                let to = match step {
+                    Step::Nth(i) => LAYOUTS.get(i).copied().unwrap_or(self.layout),
+                    _ if self.layout == Layout::Fit => Layout::Magnify,
+                    _ => Layout::Fit,
+                };
+                self.set_layout(to, cx);
+            }
             cmd::FIND => {
                 // The last query again, so Enter goes on from its match.
                 self.search.start();
@@ -1860,11 +1881,22 @@ impl Page for Term {
                 .mode(TYPING, (typing || select) && idle),
         );
         let size = format!("{}x{}", look.cw, look.ch);
+        let sizes = (0..theme::TERM_TERMINUS.len()).map(|i| {
+            let l = CellGrid::sized(i);
+            format!("{}x{}", l.cw, l.ch)
+        });
         c.add(on(Command::choice(cmd::SIZE, "Text size", size)
+            .options(sizes)
             .keys("r t")
             .repeats()));
         let grid = format!("{} {gc}x{gr}", self.layout.name());
-        c.add(on(Command::choice(cmd::LAYOUT, "Grid", grid).keys("m")));
+        let grids = LAYOUTS.map(|l| {
+            let (c, r) = self.grid_for(l);
+            format!("{} {c}x{r}", l.name())
+        });
+        c.add(on(Command::choice(cmd::LAYOUT, "Grid", grid)
+            .options(grids)
+            .keys("m")));
         c.add(on(Command::action(cmd::FIND, "Find").keys("n")));
         c.add(on(Command::action(cmd::COPY, "Select mode")
             .keys("v")
@@ -1878,8 +1910,12 @@ impl Page for Term {
         c.group("Tabs");
         c.add(on(Command::action(cmd::NEW_TAB, "New tab").keys("o")));
         if self.tabs.len() > 1 {
-            let at = format!("{} of {}", self.cur + 1, self.tabs.len());
-            c.add(on(Command::choice(cmd::TAB, "Tab", at).keys("Tab 1-9")));
+            let n = self.tabs.len();
+            let at = format!("{} of {n}", self.cur + 1);
+            let all = (1..=n).map(|i| format!("{i} of {n}"));
+            c.add(on(Command::choice(cmd::TAB, "Tab", at)
+                .options(all)
+                .keys("Tab 1-9")));
         }
         c.add(on(Command::action(cmd::CLOSE_TAB, "Close tab")
             .keys("w")

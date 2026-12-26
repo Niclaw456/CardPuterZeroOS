@@ -354,6 +354,19 @@ fn a_typed_password_is_kept_once_it_works() {
 }
 
 #[test]
+fn enter_on_type_lists_every_type() {
+    let h = Home::new("type");
+    let (mut d, _) = drive(&h, fake(), Keyring::over(None));
+    // Add server on B, Enter on Type, 4 is WebDAV; then an address.
+    keys(&mut d, "tab\nx\nx\nx\nx\nx\nenter\nenter\n4");
+    assert!(d.dialog().is_none());
+    keys(&mut d, "x\nenter\ntype dav.local\nenter\n6");
+    let file = std::fs::read_to_string(h.dir.join("data/servers")).unwrap();
+    let line = file.lines().find(|l| l.contains("dav.local")).unwrap();
+    assert!(line.contains("davs") && line.contains("443"), "{line}");
+}
+
+#[test]
 fn a_kept_password_connects_without_asking() {
     let h = Home::new("kept");
     let (_w, mut kr) = keyring("kept");

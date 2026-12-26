@@ -129,6 +129,14 @@ const LAPSES: [(u32, &str); 8] = [
     (30000, "30 s"),
     (60000, "1 min"),
 ];
+/// The Timer row's words, one for each of TIMERS.
+const TIMER_WORDS: [&str; 3] = ["Off", "3 s", "10 s"];
+const MODES: [&str; 2] = ["Photo", "Video"];
+const SIZES: [(VideoSize, &str); 2] = [
+    (VideoSize::Sharp1080, "1080p sharp"),
+    (VideoSize::Wide720, "720p wide"),
+];
+const MAINS: [&str; 2] = ["50 Hz", "60 Hz"];
 /// Photos that may wait to be saved, as the helper's MAX_PENDING: a press
 /// while the last one saves still shoots.
 const MAX_SAVING: usize = 2;
@@ -307,7 +315,7 @@ pub struct Camera {
     mic_source: String,
     mics: Option<Vec<(String, String)>>,
     /// A step of the Microphone row waiting for that answer.
-    mic_step: Option<bool>,
+    mic_step: Option<Step>,
     flicker60: bool,
     /// The shutter and recording sounds, while System sounds are on too.
     sounds: bool,
@@ -881,8 +889,8 @@ impl Camera {
             }
             Event::Mics(all) => {
                 self.mics = Some(all);
-                if let Some(fwd) = self.mic_step.take() {
-                    self.step_mic(fwd);
+                if let Some(step) = self.mic_step.take() {
+                    self.step_mic(step);
                     self.save(cx);
                 }
             }
@@ -1053,6 +1061,11 @@ impl Camera {
         self.send(Cmd::PlaySeek(at));
     }
 
+    /// The video size's place in SIZES.
+    fn size_at(&self) -> usize {
+        SIZES.iter().position(|s| s.0 == self.size).unwrap_or(0)
+    }
+
     /// Sets the light to stop `i` of EVS.
     fn set_ev(&mut self, i: usize) {
         self.ev = i;
@@ -1101,14 +1114,28 @@ impl Camera {
         })
     }
 
-    /// Auto, then each microphone there is, round.
-    fn step_mic(&mut self, fwd: bool) {
+    /// Auto, then each microphone there is, round. A pick counts in the
+    /// same order.
+    fn step_mic(&mut self, step: Step) {
         let mut all = vec![String::new()];
         all.extend(self.mics.iter().flatten().map(|(n, _)| n.clone()));
         let i = all.iter().position(|n| *n == self.mic_source).unwrap_or(0);
         let n = all.len();
-        let next = if fwd { (i + 1) % n } else { (i + n - 1) % n };
+        let next = match step {
+            Step::Nth(k) => k.min(n - 1),
+            Step::Prev => (i + n - 1) % n,
+            _ => (i + 1) % n,
+        };
         self.mic_source = all[next].clone();
+    }
+
+    /// The Microphone row's full list, once the microphones are known:
+    /// asking starts the sound server, so until then Enter steps.
+    fn mic_options(&self) -> Option<Vec<String>> {
+        let all = self.mics.as_ref()?;
+        let mut words = vec!["Auto".to_string()];
+        words.extend(all.iter().map(|(_, d)| d.clone()));
+        Some(words)
     }
 
     fn close_review(&mut self) {
@@ -1939,14 +1966,22 @@ impl Page for Camera {
                 .keys_only()
                 .enabled(live),
         );
-        let mode = if self.video { "Video" } else { "Photo" };
         c.add(
-            Command::choice(MODE, "Mode", mode)
+            Command::choice(MODE, "Mode", MODES[self.video as usize])
+                .options(MODES)
                 .keys("Tab")
                 .enabled(!rec),
         );
-        c.add(Command::choice(ZOOM, "Zoom", ZOOMS[self.zoom].1).keys("z c"));
-        c.add(Command::choice(EV, "Light", EVS[self.ev].1).keys("x f"));
+        c.add(
+            Command::choice(ZOOM, "Zoom", ZOOMS[self.zoom].1)
+                .options(ZOOMS.map(|z| z.1))
+                .keys("z c"),
+        );
+        c.add(
+            Command::choice(EV, "Light", EVS[self.ev].1)
+                .options(EVS.map(|e| e.1))
+                .keys("x f"),
+        );
         if self.light {
             c.add(Command::action(LESS, "Less light").keys_only());
             c.add(Command::action(MORE, "More light").keys_only());
@@ -1960,99 +1995,112 @@ impl Page for Camera {
                 .enabled(!rec),
         );
         c.group("Photo");
-        let timer = match TIMERS[self.timer] {
-            0 => "Off",
-            3 => "3 s",
-            _ => "10 s",
-        };
-        c.add(Command::choice(TIMER, "Timer", timer).keys("t"));
+        c.add(
+            Command::choice(TIMER, "Timer", TIMER_WORDS[self.timer])
+                .options(TIMER_WORDS)
+                .keys("t"),
+        );
         c.add(Command::toggle(GRID, "Grid", self.grid).keys("g"));
         c.add(
             Command::choice(LOOK, "Look", LOOKS[self.look].2)
+                .options(LOOKS.map(|l| l.2))
                 .keys("l")
                 .enabled(!self.video),
         );
-        c.add(Command::choice(
-            QUALITY,
-            "Quality",
-            QUALITIES[self.quality].1,
-        ));
+        c.add(
+            Command::choice(QUALITY, "Quality", QUALITIES[self.quality].1)
+                .options(QUALITIES.map(|q| q.1)),
+        );
         if RAW_BUILT {
             c.add(Command::toggle(RAW, "Keep RAW (DNG)", self.raw));
         }
         c.group("Video");
-        let size = match self.size {
-            VideoSize::Sharp1080 => "1080p sharp",
-            VideoSize::Wide720 => "720p wide",
-        };
-        c.add(Command::choice(VIDEO, "Size", size).enabled(!rec));
+        c.add(
+            Command::choice(VIDEO, "Size", SIZES[self.size_at()].1)
+                .options(SIZES.map(|s| s.1))
+                .enabled(!rec),
+        );
         c.add(
             Command::choice(LAPSE, "Time-lapse", LAPSES[self.lapse].1)
+                .options(LAPSES.map(|l| l.1))
                 .keys("y")
                 .enabled(!rec),
         );
         c.add(Command::toggle(MIC, "Sound", self.mic).enabled(!rec && self.lapse == 0));
-        c.add(
-            Command::choice(MIC_SOURCE, "Microphone", self.mic_label()).enabled(self.mic && !rec),
-        );
+        let mut mic = Command::choice(MIC_SOURCE, "Microphone", self.mic_label());
+        if let Some(all) = self.mic_options() {
+            mic = mic.options(all);
+        }
+        c.add(mic.enabled(self.mic && !rec));
         c.group("Camera");
-        let hz = if self.flicker60 { "60 Hz" } else { "50 Hz" };
-        c.add(Command::choice(FLICKER, "Mains", hz));
+        c.add(Command::choice(FLICKER, "Mains", MAINS[self.flicker60 as usize]).options(MAINS));
         c.add(Command::toggle(SOUNDS, "Shutter sound", self.sounds));
     }
 
     fn command(&mut self, id: u32, step: Step, cx: &mut Cx) {
         let fwd = !matches!(step, Step::Prev);
-        let stepped = |i: usize, n: usize| {
-            if fwd {
-                (i + 1).min(n - 1)
-            } else {
-                i.saturating_sub(1)
-            }
+        // Where the step takes a choice of `n` values from `i`: a pick goes
+        // straight there, the arrows stop at the ends or go round.
+        let to = |i: usize, n: usize, round: bool| match step {
+            Step::Nth(k) => k.min(n - 1),
+            Step::Prev if round => (i + n - 1) % n,
+            Step::Prev => i.saturating_sub(1),
+            _ if round => (i + 1) % n,
+            _ => (i + 1).min(n - 1),
         };
         match id {
             SHOOT => self.shoot(cx),
             MODE => {
-                self.cancel_count(cx);
-                self.cancel_wait(cx);
-                self.video = !self.video;
-                self.frame = Picture::default();
-                self.send(Cmd::Stop);
-                self.restart();
+                let video = to(self.video as usize, MODES.len(), true) == 1;
+                if video != self.video {
+                    self.cancel_count(cx);
+                    self.cancel_wait(cx);
+                    self.video = video;
+                    self.frame = Picture::default();
+                    self.send(Cmd::Stop);
+                    self.restart();
+                }
             }
             ZOOM => {
-                self.zoom = stepped(self.zoom, ZOOMS.len());
+                self.zoom = to(self.zoom, ZOOMS.len(), false);
                 self.send(Cmd::Set("zoom".into(), ZOOMS[self.zoom].0.to_string()));
             }
             EV | LESS | MORE => {
-                let up = match id {
-                    LESS => false,
-                    MORE => true,
-                    _ => fwd,
+                let at = match (id, step) {
+                    (EV, Step::Nth(k)) => k.min(EVS.len() - 1),
+                    _ => {
+                        let up = match id {
+                            LESS => false,
+                            MORE => true,
+                            _ => fwd,
+                        };
+                        let mut ev = self.ev_slider();
+                        ev.step(up);
+                        ev.at()
+                    }
                 };
-                let mut ev = self.ev_slider();
-                ev.step(up);
                 // The arrows show the control too, so you see what moved.
                 self.light = true;
-                self.set_ev(ev.at());
+                self.set_ev(at);
             }
             LIGHT => self.light = true,
             GALLERY => self.open_review(cx),
-            TIMER => self.timer = (self.timer + 1) % TIMERS.len(),
-            LOOK => {
-                let n = LOOKS.len();
-                self.look = if fwd {
-                    (self.look + 1) % n
-                } else {
-                    (self.look + n - 1) % n
+            // Left goes forward too, as its one key does.
+            TIMER => {
+                self.timer = match step {
+                    Step::Nth(k) => k.min(TIMERS.len() - 1),
+                    _ => (self.timer + 1) % TIMERS.len(),
                 };
+            }
+            LOOK => {
+                self.look = to(self.look, LOOKS.len(), true);
                 self.send(Cmd::Set("look".into(), LOOKS[self.look].0.into()));
                 // The rail has five letters: the whole name, once.
                 cx.toast(LOOKS[self.look].2);
             }
             GRID => self.grid = !self.grid,
             QUALITY => {
-                self.quality = 1 - self.quality;
+                self.quality = to(self.quality, QUALITIES.len(), true);
                 self.send(Cmd::Set(
                     "quality".into(),
                     QUALITIES[self.quality].0.to_string(),
@@ -2060,42 +2108,37 @@ impl Page for Camera {
             }
             RAW => self.raw = !self.raw,
             VIDEO => {
-                self.cancel_wait(cx);
-                self.size = match self.size {
-                    VideoSize::Sharp1080 => VideoSize::Wide720,
-                    VideoSize::Wide720 => VideoSize::Sharp1080,
-                };
-                if self.video {
-                    self.send(Cmd::Stop);
-                    self.restart();
+                let size = SIZES[to(self.size_at(), SIZES.len(), true)].0;
+                if size != self.size {
+                    self.cancel_wait(cx);
+                    self.size = size;
+                    if self.video {
+                        self.send(Cmd::Stop);
+                        self.restart();
+                    }
                 }
             }
             MIC => self.mic = !self.mic,
             LAPSE => {
-                let n = LAPSES.len();
-                self.lapse = if fwd {
-                    (self.lapse + 1) % n
-                } else {
-                    (self.lapse + n - 1) % n
-                };
+                self.lapse = to(self.lapse, LAPSES.len(), true);
                 if self.lapse > 0 && !self.video {
                     cx.toast("Time-lapse records in video mode");
                 }
             }
             SOUNDS => self.sounds = !self.sounds,
             MIC_SOURCE if self.mics.is_none() => {
-                self.mic_step = Some(fwd);
+                self.mic_step = Some(step);
                 self.send(Cmd::Mics);
                 return;
             }
-            MIC_SOURCE => self.step_mic(fwd),
+            MIC_SOURCE => self.step_mic(step),
             PLAY => self.play_pause(),
             BACK => self.seek(false),
             AHEAD => self.seek(true),
             PREV | NEXT if self.play.is_some() => self.seek(id == NEXT),
             DELETE => self.delete(cx),
             FLICKER => {
-                self.flicker60 = !self.flicker60;
+                self.flicker60 = to(self.flicker60 as usize, MAINS.len(), true) == 1;
                 let hz = if self.flicker60 { "60" } else { "50" };
                 self.send(Cmd::Set("flicker".into(), hz.into()));
             }
@@ -2247,13 +2290,13 @@ mod tests {
             ("alsa_input.platform-sound".into(), "Built-in Audio".into()),
             ("alsa_input.usb-Mic.mono".into(), "USB Mic".into()),
         ]);
-        cam.step_mic(true);
+        cam.step_mic(Step::Next);
         assert_eq!(cam.mic_label(), "Built-in Audio");
-        cam.step_mic(true);
+        cam.step_mic(Step::Next);
         assert_eq!(cam.mic_label(), "USB Mic");
-        cam.step_mic(true);
+        cam.step_mic(Step::Next);
         assert_eq!(cam.mic_label(), "Auto");
-        cam.step_mic(false);
+        cam.step_mic(Step::Prev);
         assert_eq!(cam.mic_source, "alsa_input.usb-Mic.mono");
         // Unplugged: still named, by its source.
         cam.mics = Some(vec![]);

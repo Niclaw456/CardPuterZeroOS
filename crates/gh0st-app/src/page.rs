@@ -370,6 +370,8 @@ pub enum JobEvent {
 }
 
 pub(crate) enum Request {
+    /// A choice's full list: id, title, options, the one set.
+    Choose(u32, String, Vec<String>, Option<usize>),
     /// Work keys wait for, and what to call it; `None` when it ends.
     Busy(Option<String>),
     Push(Box<dyn Page>),
@@ -613,7 +615,8 @@ impl Cx<'_> {
         self.s.requests.push(Request::Quit);
     }
 
-    /// A short line that floats above the action bar for two seconds.
+    /// A short message that floats above the action bar for two seconds,
+    /// longer where it wraps. Past six lines it is cut.
     pub fn toast(&mut self, text: &str) {
         self.toast_tone(Tone::Info, text);
     }
@@ -642,6 +645,19 @@ impl Cx<'_> {
     /// its held chip closes it, then [`Page::answer`] hears `id` and how.
     pub fn ask(&mut self, id: u32, dialog: Dialog) {
         self.s.requests.push(Request::Ask(id, dialog));
+    }
+
+    /// Opens the full list of a choice over the page, titled `title`, with
+    /// `current` checked: what Enter on a `‹ value ›` row does. A pick comes
+    /// to [`Page::command`] as `id` with [`Step::Nth`](crate::Step::Nth),
+    /// counted from 0; Esc changes nothing.
+    pub fn choose(&mut self, id: u32, title: &str, options: &[&str], current: Option<usize>) {
+        self.s.requests.push(Request::Choose(
+            id,
+            title.into(),
+            options.iter().map(|o| o.to_string()).collect(),
+            current,
+        ));
     }
 
     /// A dialog is open, or asked for: a second [`ask`](Cx::ask) now would

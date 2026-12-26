@@ -31,6 +31,16 @@ fn enter_starts_the_desktop() {
 }
 
 #[test]
+fn enter_on_resolution_lists_every_mode() {
+    let (mut d, log) = drive(Fake::new());
+    // The list opens on 720p; Down, Enter picks 1080p.
+    d.keys("8\nenter\nfn+x\nenter");
+    assert!(!d.menu_open());
+    d.keys("enter");
+    assert_eq!(take(&log), ["start Fixed(1920, 1080)"]);
+}
+
+#[test]
 fn unplugged_says_so_and_enter_does_nothing() {
     let (mut d, log) = drive(Fake::unplugged());
     d.keys("enter");

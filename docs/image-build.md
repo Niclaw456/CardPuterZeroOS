@@ -180,7 +180,7 @@ installed.
 | `gh0st-camera` | Camera and its libcamera helper, `gh0st-camd`, built against the pinned libcamera |
 | `gh0st-media` | Media and its decoding helper, `gh0st-mediad` |
 | `gh0st-kali` | Not in the image. The manifest of the Kali rootfs `gh0st kali install` downloads, and Kali's tile (`docs/kali.md`) |
-| `gh0st-wifi` | The built-in Wi-Fi chip's boot retry (a udev rule binds it again when its firmware load fails), and firmware for USB adapters with monitor mode, from Raspberry Pi's `firmware-atheros`, `firmware-mediatek` and `firmware-realtek` |
+| `gh0st-wifi` | The built-in Wi-Fi chip's boot retry (a udev rule binds it again when its firmware load fails), its settings file with Wi-Fi and Bluetooth sharing the radio (`docs/hardware-facts.md`), and firmware for USB adapters with monitor mode, from Raspberry Pi's `firmware-atheros`, `firmware-mediatek` and `firmware-realtek` |
 
 **Services.** System: NetworkManager and its on-demand dispatcher,
 timesyncd, bluetoothd, `fb_load` running the boot splash (setup and the
@@ -300,6 +300,8 @@ forwarding. The device's password may be short, and it is sudo's too.
 - Driver vermagic matches the kernel; depmod finds no unknown symbols.
 - Each USB Wi-Fi driver in `os/packages/gh0st-wifi/drivers` finds every
   firmware name it asks for (`modinfo -F firmware`).
+- The built-in Wi-Fi chip's settings are the stock file with Bluetooth
+  sharing on, under the name the driver asks for first.
 - Package count and installed size stay within `budget.conf`.
 
 ## Smoke test

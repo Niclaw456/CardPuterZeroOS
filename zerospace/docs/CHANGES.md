@@ -28,6 +28,26 @@ can come from.
   `JobKind::BootStart`, and the `startup` import. The helper's `boot-start`
   verb starts only what `/var/lib/gh0st/boot-off` lists.
 
+## Merge of Gh0st OS v0.7.2
+
+- Conflicts: README kept ours, with ExtPort and Root access added.
+  Terminal settings: their list, plus our "Esc goes to programs" row 8.
+  Camera: their lists on every choice, with our 26 looks and Time-lapse.
+  Desktop scale: their `pick`, our live `set_scale` (no "next start" toast).
+  Pop-ups: their three rolling lines replace our two. Helper: both
+  `alsa-store` and their store mirror. Runtime: our `Menu` and their
+  `Choose`. Settings tests: Uninstall stays under Root access, and the
+  main list has 14 rows without ports.
+- Ports: their ExtPort page and `gh0st_core::ports` switch the 5 V (no
+  password, Grove off I2C first). Our "USB and ports" rows went; the page
+  is "USB and HDMI". `gh0st-helper port save` (was `port grove|ext on|off`)
+  writes the udev rule after each switch, so ZeroSpace keeps them over a
+  restart.
+- `install-system.sh`: Root access's socket, shim and tmpfiles; its sudoers
+  file only in `/usr/share`, turned on by `zerospace-sudo-asks` (new). The
+  CYW43439's radio sharing file, made from the device's own, under the
+  board's name. `stock-bundle.yml` packs `root/`.
+
 ## Bluetooth in Network details, whole short values
 
 - `crates/gh0st-settings/src/bluez.rs`: the adapter's `address` and its

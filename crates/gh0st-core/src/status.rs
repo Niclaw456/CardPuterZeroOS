@@ -2,12 +2,16 @@
 //! tool. The shell re-reads it on the minute tick and when netlink says a
 //! link, address or power supply changed.
 
+use crate::rfkill;
 use std::os::fd::RawFd;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Net {
+    /// Nothing connected, with Wi-Fi on or no radio at all.
     None,
+    /// Nothing connected, and Wi-Fi is switched off.
+    Off,
     /// Signal 0-4 bars.
     Wifi(u8),
     Ethernet,
@@ -65,11 +69,21 @@ pub fn bluetooth() -> bool {
 }
 
 /// The hotspot first, then a cable with link, then Wi-Fi, as on pt35.
-pub fn network(sys_net: &Path, proc_wireless: &Path) -> Net {
-    network_with(sys_net, proc_wireless, is_ap)
+pub fn network() -> Net {
+    network_with(
+        Path::new("/sys/class/net"),
+        Path::new("/proc/net/wireless"),
+        Path::new("/sys/class/rfkill"),
+        is_ap,
+    )
 }
 
-pub fn network_with(sys_net: &Path, proc_wireless: &Path, ap: impl Fn(&str) -> bool) -> Net {
+pub fn network_with(
+    sys_net: &Path,
+    proc_wireless: &Path,
+    sys_rfkill: &Path,
+    ap: impl Fn(&str) -> bool,
+) -> Net {
     let Ok(rd) = std::fs::read_dir(sys_net) else {
         return Net::None;
     };
@@ -105,6 +119,8 @@ pub fn network_with(sys_net: &Path, proc_wireless: &Path, ap: impl Fn(&str) -> b
                 .map(|s| wifi_bars(&s))
                 .unwrap_or(2),
         )
+    } else if rfkill::wlan_off(sys_rfkill) {
+        Net::Off
     } else {
         Net::None
     }
@@ -346,13 +362,41 @@ mod tests {
         iface("eth0", "down", false);
         let w = root.join("wireless");
         std::fs::write(&w, WIRELESS).unwrap();
-        assert_eq!(network(&root, &w), Net::Wifi(3));
+        let read = |ap: fn(&str) -> bool| network_with(&root, &w, &root.join("rfkill"), ap);
+        assert_eq!(read(|_| false), Net::Wifi(3));
         iface("eth0", "up", false);
-        assert_eq!(network(&root, &w), Net::Ethernet);
-        let ap = |n: &str| n == "wlan0";
-        assert_eq!(network_with(&root, &w, ap), Net::Hotspot, "over the cable");
+        assert_eq!(read(|_| false), Net::Ethernet);
+        assert_eq!(read(|n| n == "wlan0"), Net::Hotspot, "over the cable");
         iface("eth0", "down", false);
-        assert_eq!(network_with(&root, &w, ap), Net::Hotspot, "not Wi-Fi bars");
+        assert_eq!(read(|n| n == "wlan0"), Net::Hotspot, "not Wi-Fi bars");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn wifi_switched_off_is_not_wifi_without_a_network() {
+        let root = std::env::temp_dir().join(format!("gh0st-net-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (net, rfkill) = (root.join("net"), root.join("rfkill"));
+        let iface = |name: &str, state: &str| {
+            let d = net.join(name);
+            std::fs::create_dir_all(d.join("device")).unwrap();
+            std::fs::write(d.join("operstate"), format!("{state}\n")).unwrap();
+        };
+        iface("wlan0", "down");
+        std::fs::create_dir_all(net.join("wlan0/wireless")).unwrap();
+        iface("eth0", "down");
+        let read = || network_with(&net, &root.join("wireless"), &rfkill, |_| false);
+        assert_eq!(read(), Net::None, "no radio");
+        let radio = rfkill.join("rfkill1");
+        std::fs::create_dir_all(&radio).unwrap();
+        std::fs::write(radio.join("type"), "wlan\n").unwrap();
+        std::fs::write(radio.join("hard"), "0\n").unwrap();
+        std::fs::write(radio.join("soft"), "0\n").unwrap();
+        assert_eq!(read(), Net::None, "on, not connected");
+        std::fs::write(radio.join("soft"), "1\n").unwrap();
+        assert_eq!(read(), Net::Off);
+        iface("eth0", "up");
+        assert_eq!(read(), Net::Ethernet, "a cable shows with Wi-Fi off");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

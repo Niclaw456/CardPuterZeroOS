@@ -4,6 +4,7 @@ set -e
 # conffile a new version drops unless told.
 dpkg-maintscript-helper rm_conffile /etc/sudoers.d/gh0st-root-apps @GH0ST_VERSION@ gh0st -- "$@"
 if [ "$1" = remove ] || [ "$1" = purge ]; then
+    rm -f /etc/sudoers.d/zzzz-gh0st
     dpkg-divert --package gh0st --remove --rename \
         --divert /usr/bin/xdg-open.xdg-utils /usr/bin/xdg-open >/dev/null || true
 fi

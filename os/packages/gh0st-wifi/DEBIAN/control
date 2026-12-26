@@ -5,10 +5,13 @@ Maintainer: Gh0st OS <15324879+therezor@users.noreply.github.com>
 Section: kernel
 Priority: optional
 Depends: udev, systemd
-Description: Wi-Fi for Gh0st OS: the built-in chip's boot retry, USB firmware
+Description: Wi-Fi for Gh0st OS: the built-in chip's fixes, USB firmware
  The built-in BCM43439 can fail its firmware download at boot ("Downloaded
  RAM image is corrupted"), and brcmfmac then lets the chip go. A udev rule
  binds it again, at most twice a boot.
+ .
+ Its settings file, with Wi-Fi and Bluetooth taking turns on the one radio.
+ Raspberry Pi's leaves that off, and Bluetooth links drop.
  .
  Also firmware for USB Wi-Fi adapters whose drivers do monitor mode:
  Atheros AR9271 and AR7010, the Ralink RT2870 family (RT3070, RT5370 and

@@ -29,7 +29,7 @@ launcher-v0.6.111 pins) and measured on the device (`hardware-facts.md`):
 ```text
 Store app ──> gh0st-helper store-install ──> /run/gh0st-store/job ──> gh0st-store.service
 gh0st store job: refresh ──> M5's registry.json ──> catalog, about, icons in /var/lib/gh0st/store
-                 install ──> deb from M5's release ──> SHA-256 ──> apt-get install ./x.deb
+                 install ──> deb from the same server ──> SHA-256 ──> apt-get install ./x.deb
 Store app: reads those files and watches them with inotify
 ```
 
@@ -37,13 +37,15 @@ Store app: reads those files and watches them with inotify
   `registry.json` over HTTPS and turns it into a small line format: the
   catalog, the descriptions and a pack of 48 px icons. No server of ours
   sits between the device and M5.
-- **Debs come from M5's GitHub release**, or their mirror in China. Each
-  must match the size and SHA-256 M5's registry gives for it, so the
-  mirror doesn't matter.
+- **One of M5's two servers gives everything**: the list, the icons, the
+  screenshots and the debs. It is GitHub, or in China M5's copy on Alibaba
+  Cloud, as GitHub is often out of reach there. Each deb must match the
+  size and SHA-256 the list gives for it.
 - **The device downloads little.** A refresh fetches the registry, about
   1.2 MB (less compressed). Icons download once each, about 45 KB, and
   are kept at 48 px; an icon downloads again only when its URL or the
-  app's version changes.
+  app's version changes. The same icon on M5's other server counts as
+  the same URL.
   Screenshots come one at a time, when the user opens them, and are kept
   in a 4 MB cache.
 - **No network at open.** The Store shows the list it has. It refreshes
@@ -81,12 +83,14 @@ does.
 
 ### What is checked, and what isn't
 
-The registry comes over HTTPS from `raw.githubusercontent.com`, and
-redirects to plain HTTP are refused. Nothing signs it: HTTPS is what
-keeps it unchanged on the way. Each deb must match M5's SHA-256 and size,
-and its control file must name the package and version the catalog
-lists. Screenshots carry no hash: one must be a 320x170 PNG under 2 MB.
-Nothing vets an app. M5 merges version updates without review, and a
+The registry comes over HTTPS from `raw.githubusercontent.com`, or from
+M5's bucket in China, and redirects to plain HTTP are refused. Nothing
+signs it: HTTPS is what keeps it unchanged on the way. With China's copy
+the SHA-256s come from the server that has the debs, so they catch a
+damaged download, not a changed server. Each deb must match M5's SHA-256
+and size, and its control file must name the package and version the
+catalog lists. Screenshots carry no hash: one must be a 320x170 PNG under
+2 MB. Nothing vets an app. M5 merges version updates without review, and a
 package's maintainer scripts run as root at install. Every app then runs
 in its own sandbox (`isolation.md`).
 
@@ -99,12 +103,14 @@ The flags are M5's own permission words, as its registry gives them:
 `gh0st_core::registry` reads it. M5's registry is untrusted input:
 
 - **Sources.** The registry from `raw.githubusercontent.com` (M5's own URL
-  redirects to plain HTTP), `schema_version` 2 only. Their China copy
-  gives each deb's URL there, taken only when its SHA-256 matches; it is
-  fetched unless the mirror is GitHub, and a failure only leaves those URLs
-  out. Every URL must be HTTPS on a known host: M5's GitHub release for
-  debs, their OSS bucket in China, `raw.githubusercontent.com/CardputerZero/`
-  for art.
+  redirects to plain HTTP), or M5's China copy, which lists the same apps;
+  `schema_version` 2 only. When China goes first, its copy is read alone
+  and GitHub isn't asked. Otherwise the copy only adds each deb's URL
+  there, taken when its SHA-256 matches GitHub's. Which goes first, and
+  when the other stands in, is under Refresh.
+- **Hosts.** Every URL must be HTTPS on a host of its registry's. GitHub's:
+  M5's release for debs, `raw.githubusercontent.com/CardputerZero/` for
+  art. China's: M5's OSS bucket for both.
 - **Left out**, each logged with its reason: an entry without a valid
   package name, SHA-256, size or deb URL, a package listed twice (both
   entries), one that isn't a deb, one whose deb's file name says an
@@ -161,7 +167,8 @@ engine won't install from it; the Store still lists and removes apps.
 engine writes the catalog, parses it back and only then moves it in.
 
 `app` fields are tab-separated, always all 14: released engines need at
-least 13. `flags` is a comma list of M5's words, or `-`; a word this
+least 13. A catalog built from China's copy has the China URL in `url`
+too. `flags` is a comma list of M5's words, or `-`; a word this
 build doesn't know is skipped. `desktop` is the stem of the `.desktop`
 file the deb installs. M5's registry doesn't name it, so it is empty, and
 the stem comes from dpkg's file list (`/var/lib/dpkg/info/<package>.list`,
@@ -186,7 +193,7 @@ is held, the run ends as `locked`. The app never runs it itself.
 
 | Helper verb | Password | Does |
 |---|---|---|
-| `store-refresh` | no | builds the catalog from M5's registry |
+| `store-refresh [--mirror auto\|github\|china]` | no | builds the catalog from M5's registry |
 | `store-install [--mirror auto\|github\|china] PKG[=VER]...` | yes | installs or updates; with VER, only that version |
 | `store-remove PKG` | yes | removes, refusing if apt would remove anything else |
 | `store-upgrade [--mirror ...]` | yes | updates every app with a newer version |
@@ -197,9 +204,16 @@ The engine reads `job` once and deletes it. The password has the helper's
 5-minute grace, so a run of installs asks once. Debian version order
 (`gh0st_core::debver`) decides what is an update.
 
-- **Refresh.** curl fetches M5's registry (HTTPS only, compressed), and
-  its China copy unless the job's mirror is GitHub (30 s at most, no
-  retry: it is optional). The engine builds the catalog, `about` and the
+- **Refresh.** curl fetches M5's registry (HTTPS only, compressed) by the
+  job's mirror:
+  - China, or Auto in a Chinese time zone: the China copy, and GitHub's
+    when that fails or lists nothing.
+  - Auto elsewhere: GitHub's and the China copy (30 s at most, no retry:
+    it is optional), and the China copy alone when GitHub's fails.
+  - GitHub: GitHub's only.
+
+  The daily check runs as root and doesn't read the user's setting: it
+  uses Auto. The engine builds the catalog, `about` and the
   icon pack in a temporary folder. Icons the cache
   lacks download in one `curl --parallel` run, at most 2 MB each, and are
   shrunk to 48 px under a pixel cap (`gh0st_ui::image::shrink_png`). An
@@ -210,7 +224,8 @@ The engine reads `job` once and deletes it. The password has the helper's
   file.
 - **Install.** The catalog is refreshed first, as M5 deletes an app's
   deb once it publishes the next version. A failed refresh leaves the old
-  catalog in use, but never an expired one. An app whose version moved
+  catalog in use, but never an expired one, nor China's when the user
+  chose GitHub. An app whose version moved
   from the one the user saw ends as `changed`, and the Store shows the new
   one. Each app is its own apt transaction: the deb downloads to
   `/var/cache/gh0st/store/<sha256>.part` (root only, resumed after a
@@ -264,12 +279,13 @@ With a pointer, a press on a screenshot's left or right half shows the
 previous or next one.
 
 On an app's page the top bar names the app. The menu (8) has Find, Update
-all, Refresh, Download from (Auto, GitHub, China; `gh0st.store.mirror`) and
-Categories as. Help opens with an About section that says the Store lists
-every app in M5's catalog, read straight from M5, that each download must
-match M5's SHA-256, that Gh0st doesn't review them, and that each runs in
-its own sandbox. Auto picks China's mirror in a Chinese time zone, as M5's
-Store does, with no network call.
+all, Refresh, Download from (Auto, GitHub, China; `gh0st.store.mirror`;
+the list and its pictures too, from the next refresh) and Categories as.
+Help opens with an About section that says the Store lists every app in
+M5's catalog, read straight from M5, that each download must match M5's
+SHA-256, that Gh0st doesn't review them, and that each runs in its own
+sandbox. Auto picks China's mirror in a Chinese time zone, as M5's Store
+does, with no network call.
 
 An install runs in a system unit, so it carries on when the user leaves the
 page or closes the app. Installs asked for meanwhile queue in the app. On

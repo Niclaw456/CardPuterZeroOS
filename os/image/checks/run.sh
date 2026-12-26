@@ -246,6 +246,18 @@ for m in $(words "$OS/packages/gh0st-wifi/drivers"); do
 done
 if [ -z "$gone" ]; then ok "USB Wi-Fi drivers find their firmware"; else bad "missing Wi-Fi firmware:$gone"; fi
 
+# The built-in chip's settings, under the board's name, which the driver asks
+# for first: the stock file, with Wi-Fi and Bluetooth sharing the radio.
+board=$(fdtget "$build/cm0-v5.dtb" / compatible 2>/dev/null | awk '{print $1}')
+ours=$fwdir/updates/brcm/brcmfmac43439-sdio.$board.txt
+if [ -f "$ours" ] &&
+   [ "$(grep '^btc_' "$ours" | sort | xargs)" = "btc_mode=1 btc_params1=0x7530 btc_params8=0x4e20" ] &&
+   diff <(grep -v '^btc_' "$fwdir/cypress/cyfmac43439-sdio.txt") <(grep -v '^btc_' "$ours") >/dev/null; then
+    ok "Wi-Fi and Bluetooth share the radio"
+else
+    bad "the built-in Wi-Fi chip's settings are missing or don't share the radio with Bluetooth"
+fi
+
 # Budget.
 if [ -f "$V/budget.conf" ]; then
     # shellcheck source=/dev/null

@@ -74,6 +74,26 @@ enum Layout {
     List,
 }
 
+impl Layout {
+    const ALL: [Layout; 2] = [Layout::Grid, Layout::List];
+
+    fn label(self) -> &'static str {
+        match self {
+            Layout::Grid => "Grid",
+            Layout::List => "List",
+        }
+    }
+}
+
+/// How the menu names a mirror.
+fn mirror_label(m: Mirror) -> &'static str {
+    match m {
+        Mirror::Auto => "Auto",
+        Mirror::GitHub => "GitHub",
+        Mirror::China => "China",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
     /// Home: Updates, Installed, All apps, then the categories.
@@ -406,7 +426,9 @@ impl Store {
         }
         self.refresh_asked = true;
         self.starting_for(Work::Refresh);
-        self.helper.run(cx, REFRESH, &["store-refresh"]);
+        let m = self.mirror.word();
+        self.helper
+            .run(cx, REFRESH, &["store-refresh", "--mirror", m]);
     }
 
     /// Enter on an app: install, update or open it.
@@ -1291,27 +1313,29 @@ impl Page for Store {
                 .keys("r")
                 .enabled(!self.engine_busy()),
         );
-        let m = match self.mirror {
-            Mirror::Auto => "Auto",
-            Mirror::GitHub => "GitHub",
-            Mirror::China => "China",
-        };
-        c.add(Command::choice(CMD_MIRROR, "Download from", m));
-        let l = match self.layout {
-            Layout::Grid => "Grid",
-            Layout::List => "List",
-        };
-        c.add(Command::choice(CMD_LAYOUT, "Categories as", l));
+        c.add(
+            Command::choice(CMD_MIRROR, "Download from", mirror_label(self.mirror))
+                .options(Mirror::ALL.map(mirror_label)),
+        );
+        c.add(
+            Command::choice(CMD_LAYOUT, "Categories as", self.layout.label())
+                .options(Layout::ALL.map(Layout::label)),
+        );
     }
 
     fn command(&mut self, id: u32, step: Step, cx: &mut Cx) {
         match id {
             CMD_FIND => self.find(),
             CMD_LAYOUT => {
-                self.layout = match self.layout {
-                    Layout::Grid => Layout::List,
-                    Layout::List => Layout::Grid,
+                let to = match step {
+                    Step::Nth(n) => Layout::ALL.get(n).copied(),
+                    _ if self.layout == Layout::Grid => Some(Layout::List),
+                    _ => Some(Layout::Grid),
                 };
+                let Some(to) = to.filter(|l| *l != self.layout) else {
+                    return;
+                };
+                self.layout = to;
                 let i = self.browse_selected();
                 self.browse_grid.select(i);
                 self.browse_list.select(i);
@@ -1325,12 +1349,17 @@ impl Page for Store {
             CMD_UPDATE_ALL => self.update_all(cx),
             CMD_REFRESH => self.refresh(cx),
             CMD_MIRROR => {
-                let i = Mirror::ALL
-                    .iter()
-                    .position(|m| *m == self.mirror)
-                    .unwrap_or(0);
-                let d = if step == Step::Prev { -1 } else { 1 };
-                self.mirror = Mirror::ALL[cycle(i, d, Mirror::ALL.len())];
+                let all = Mirror::ALL;
+                let i = all.iter().position(|m| *m == self.mirror).unwrap_or(0);
+                let to = match step {
+                    Step::Nth(n) => n,
+                    Step::Prev => cycle(i, -1, all.len()),
+                    _ => cycle(i, 1, all.len()),
+                };
+                let Some(&to) = all.get(to).filter(|m| **m != self.mirror) else {
+                    return;
+                };
+                self.mirror = to;
                 cx.settings().set_str(key::STORE_MIRROR, self.mirror.word());
             }
             _ => {}

@@ -51,6 +51,19 @@ const SCALES: &[(&str, &str)] = &[
     ("6", "6x"),
 ];
 
+/// The key a step or a pick moves `now` to in `table`, if it changes.
+fn pick(table: &[(&'static str, &str)], now: &str, step: Step) -> Option<&'static str> {
+    let i = table.iter().position(|(k, _)| *k == now).unwrap_or(0);
+    let n = table.len();
+    let to = match step {
+        Step::Nth(to) => to,
+        Step::Prev => (i + n - 1) % n,
+        _ => (i + 1) % n,
+    };
+    let (key, _) = table.get(to)?;
+    (*key != now).then_some(*key)
+}
+
 /// After asking the session to end, the wait before killing what is left.
 const GRACE_MS: u64 = 3000;
 /// The same as the app quits. The shell kills the app 3 s after asking.
@@ -479,8 +492,14 @@ impl Page for App {
             );
         }
         c.group("Settings");
-        c.add(Command::choice(MODE, "Resolution", self.mode_label()));
-        c.add(Command::choice(SCALE, "App scale", self.scale_label()));
+        c.add(
+            Command::choice(MODE, "Resolution", self.mode_label())
+                .options(MODES.iter().map(|(_, l)| *l)),
+        );
+        c.add(
+            Command::choice(SCALE, "App scale", self.scale_label())
+                .options(SCALES.iter().map(|(_, l)| *l)),
+        );
     }
 
     fn command(&mut self, id: u32, step: Step, cx: &mut Cx) {
@@ -521,32 +540,22 @@ impl Page for App {
                 }
             }
             MODE => {
-                let i = MODES.iter().position(|(k, _)| *k == self.mode).unwrap_or(0);
-                let n = MODES.len();
-                let next = match step {
-                    Step::Prev => (i + n - 1) % n,
-                    _ => (i + 1) % n,
-                };
-                self.mode = MODES[next].0.into();
-                cx.settings().set_str(MODE_KEY, &self.mode);
-                if self.tv.phase() == Phase::On {
-                    cx.toast("At the next start");
+                if let Some(to) = pick(MODES, &self.mode, step) {
+                    self.mode = to.into();
+                    cx.settings().set_str(MODE_KEY, &self.mode);
+                    if self.tv.phase() == Phase::On {
+                        cx.toast("At the next start");
+                    }
                 }
             }
             SCALE => {
-                let i = SCALES
-                    .iter()
-                    .position(|(k, _)| *k == self.scale)
-                    .unwrap_or(0);
-                let n = SCALES.len();
-                let next = match step {
-                    Step::Prev => (i + n - 1) % n,
-                    _ => (i + 1) % n,
-                };
-                self.scale = SCALES[next].0.into();
-                cx.settings().set_str(SCALE_KEY, &self.scale);
-                self.tv
-                    .set_scale(gh0st_ui::screen::parse_scale(Some(&self.scale)));
+                // ZeroSpace's mirror takes the scale at once.
+                if let Some(to) = pick(SCALES, &self.scale, step) {
+                    self.scale = to.into();
+                    cx.settings().set_str(SCALE_KEY, &self.scale);
+                    self.tv
+                        .set_scale(gh0st_ui::screen::parse_scale(Some(&self.scale)));
+                }
             }
             _ => {}
         }

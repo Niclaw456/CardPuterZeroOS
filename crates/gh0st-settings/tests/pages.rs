@@ -20,6 +20,7 @@ fn pages() -> Vec<PageId> {
         PageId::Display,
         PageId::Sound,
         PageId::Usb,
+        PageId::ExtPort,
         PageId::Appearance,
         PageId::Apps,
         PageId::DefaultApps,

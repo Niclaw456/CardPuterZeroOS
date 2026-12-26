@@ -96,6 +96,8 @@ jobs:
           sed "s#github.com/therezor/CardPuterZeroOS/#github.com/${{ github.repository }}/#" \
             os/kali/rootfs > "$b/kali/rootfs"
           cp -r packaging/systemd/update packaging/systemd/store packaging/systemd/deb packaging/systemd/keyring "$b/"
+          install -D -m 644 -t "$b/root" packaging/systemd/root/* packaging/sudoers/zzzz-gh0st
+          install -m 755 zerospace/stock/zerospace-sudo-asks "$b/root/"
           cp packaging/systemd/APPLaunch.service.d/gh0st.conf "$b/systemd/APPLaunch-gh0st.conf"
           cp packaging/systemd/fb_load.service.d/gh0st.conf "$b/systemd/fb_load-gh0st.conf"
           cp "packaging/systemd/user@1000.service.d/gh0st.conf" "$b/systemd/user1000-gh0st.conf"

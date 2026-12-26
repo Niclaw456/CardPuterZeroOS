@@ -39,6 +39,10 @@ const REJECTED: &str = "org.bluez.Error.Rejected";
 pub const PAIR_SECS: u16 = 180;
 pub const RECONNECT_SECS: u16 = 120;
 
+/// Tries at a host that doesn't ask for keys, and the one that lets it go.
+const NUDGES: u8 = 3;
+const DROPPED: u8 = 2;
+
 /// What the advert is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Advert {
@@ -78,6 +82,12 @@ pub struct Ble {
     /// Settings) come and go without touching the keyboard.
     hosts: Vec<String>,
     listening: bool,
+    /// Hosts that have asked for key reports since the services went up.
+    /// BlueZ remembers that while a host is away, and says nothing when it
+    /// comes back.
+    heard: Vec<String>,
+    /// What was tried for a host that hasn't asked. See [`Ble::nudge`].
+    nudges: u8,
     /// The host asked for the boot protocol.
     boot: bool,
     dead: bool,
@@ -108,6 +118,8 @@ impl Ble {
             devices: Vec::new(),
             hosts: Vec::new(),
             listening: false,
+            heard: Vec::new(),
+            nudges: 0,
             boot: false,
             dead: false,
         };
@@ -169,6 +181,48 @@ impl Ble {
     /// The connected host has asked for key reports: typing reaches it.
     pub fn listening(&self) -> bool {
         self.listening
+    }
+
+    /// A bonded host is connected and has never asked for key reports.
+    /// Normal for the first seconds. After that its map of our services is
+    /// stale: BlueZ's own services can move when it restarts, and a phone
+    /// then misses the word that ours did.
+    pub fn unheard(&self) -> bool {
+        let deaf = |p: &str| {
+            !self.heard.iter().any(|h| h == p)
+                && self.devices.iter().any(|d| d.path == p && d.paired)
+        };
+        self.registered
+            && !self.pairing
+            && !self.listening
+            && self.nudges < NUDGES
+            && self.connected().is_some_and(deaf)
+    }
+
+    /// The next try at a host that hasn't asked for keys. First the services
+    /// go down and up: they get new places, the host is told and reads them
+    /// afresh. A phone's keyboard side can sleep through that too, so next
+    /// the host is let go, to come back to the advert. Then the services
+    /// once more, and no further.
+    pub fn nudge(&mut self) {
+        self.nudges += 1;
+        if self.nudges == DROPPED {
+            if let Some(host) = self.connected().map(String::from) {
+                self.want = Advert::Reconnect;
+                self.disconnect(&host);
+            }
+            return;
+        }
+        let Some(adapter) = self.adapter.clone() else {
+            return;
+        };
+        self.heard.clear();
+        self.boot = false;
+        self.tree
+            .set(gatt::MODE, CHAR, "Value", Value::Bytes(vec![1]));
+        self.unregister_app(&adapter);
+        self.register_app(&adapter);
+        self.flush();
     }
 
     /// The advert asked for: it runs once the adapter is on and no host
@@ -309,10 +363,21 @@ impl Ble {
         let default = Message::call(BLUEZ, "/org/bluez", AGENT_MANAGER, "RequestDefaultAgent")
             .arg(Value::path(AGENT));
         self.call(default, Call::Quiet);
+        self.register_app(adapter);
+    }
+
+    fn register_app(&mut self, adapter: &str) {
         let app = Message::call(BLUEZ, adapter, GATT_MANAGER, "RegisterApplication")
             .arg(Value::path(gatt::ROOT))
             .arg(Value::props::<&str>([]));
         self.call(app, Call::App);
+    }
+
+    fn unregister_app(&mut self, adapter: &str) {
+        let m = Message::call(BLUEZ, adapter, GATT_MANAGER, "UnregisterApplication")
+            .arg(Value::path(gatt::ROOT));
+        self.call(m, Call::Quiet);
+        self.registered = false;
     }
 
     fn signal(&mut self, m: &Message, out: &mut Vec<Event>) {
@@ -360,6 +425,7 @@ impl Ble {
                 if gone(DEVICE) {
                     let was = self.devices.iter().any(|d| d.path == path && d.connected);
                     self.devices.retain(|d| d.path != path);
+                    self.heard.retain(|h| h != path);
                     if was {
                         self.went(path.to_string(), out);
                     }
@@ -399,6 +465,9 @@ impl Ble {
         if after.paired && !before.paired && self.pairing {
             out.push(Event::Paired(path.to_string()));
         }
+        if !after.paired {
+            self.heard.retain(|h| h != path);
+        }
         if after.connected && !before.connected {
             out.push(Event::Connected(path.to_string()));
             self.sync();
@@ -415,6 +484,10 @@ impl Ble {
         if self.connected().is_none() && self.listening {
             self.listening = false;
             out.push(Event::Listening(false));
+        }
+        // A host that left by itself starts afresh when it comes back.
+        if self.connected().is_none() && self.nudges != DROPPED {
+            self.nudges = 0;
         }
         out.push(Event::Disconnected(path));
         self.sync();
@@ -467,7 +540,11 @@ impl Ble {
             }
             (CHAR, "StartNotify") | (CHAR, "StopNotify") => {
                 let on = member == "StartNotify";
-                if (path == gatt::KEYBOARD || path == gatt::BOOT_IN) && self.listening != on {
+                let keys = path == gatt::KEYBOARD || path == gatt::BOOT_IN;
+                if keys && on {
+                    self.hear();
+                }
+                if keys && self.listening != on {
                     self.listening = on;
                     out.push(Event::Listening(on));
                 }
@@ -490,6 +567,16 @@ impl Ble {
         };
         if let Some(r) = reply {
             self.send_msg(r);
+        }
+    }
+
+    /// BlueZ doesn't say which host asked, so every connected one counts.
+    fn hear(&mut self) {
+        self.nudges = 0;
+        for d in self.devices.iter().filter(|d| d.connected) {
+            if !self.heard.contains(&d.path) {
+                self.heard.push(d.path.clone());
+            }
         }
     }
 
@@ -738,14 +825,11 @@ impl Ble {
         self.pair(false);
         self.want = Advert::Off;
         self.sync();
-        let m = Message::call(BLUEZ, &adapter, GATT_MANAGER, "UnregisterApplication")
-            .arg(Value::path(gatt::ROOT));
-        self.call(m, Call::Quiet);
+        self.unregister_app(&adapter);
         let m = Message::call(BLUEZ, "/org/bluez", AGENT_MANAGER, "UnregisterAgent")
             .arg(Value::path(AGENT))
             .flags(NO_REPLY);
         self.send_msg(m);
-        self.registered = false;
         self.flush();
     }
 }

@@ -31,6 +31,8 @@ pub enum Press {
     /// A row of home's menu, selected by the press: the release on it runs
     /// it, as Enter.
     MenuRow(usize),
+    /// A row of a choice's full list, over the menu, as `MenuRow`.
+    PickRow(usize),
     /// A chip: its key is down until the release.
     Key(u16),
     /// It woke the screen, or landed on nothing.

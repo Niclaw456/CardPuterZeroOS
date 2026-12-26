@@ -21,8 +21,9 @@ Terminal. Root is the user's alone (`isolation.md`). Install gets
 `gh0st-kali` first, which puts a Kali tile on home. It opens the shell in
 the Terminal, or says to install Kali if the download hasn't finished.
 
-The rootfs is `kali-linux-core`: a shell, apt, tcpdump and netcat, about
-65 MB to download and 230 MB unpacked. Tools come from Kali's apt,
+The rootfs is `kali-linux-core` with its recommends, as Kali's own images
+have it: bash with completion, apt, git, kali-tweaks, tcpdump and netcat,
+about 100 MB to download and 350 MB unpacked. Tools come from Kali's apt,
 `apt install nmap` and so on, straight from Kali's mirror.
 
 ## What a session sees
@@ -79,7 +80,7 @@ The tools on the list (`/usr/share/gh0st/kali/net-tools`, from
 | bettercap | `/usr/bin/bettercap` |
 | iw | `/usr/sbin/iw` |
 
-Only `kali-linux-core` comes in the rootfs. A listed tool that isn't
+No listed tool comes in the rootfs but tcpdump. A listed tool that isn't
 installed is refused with a line saying to `apt install` it in Kali, at
 the Terminal. `airmon-ng` isn't on the list: it refuses any user but root. Nor is
 masscan: without root it scans but never exits.

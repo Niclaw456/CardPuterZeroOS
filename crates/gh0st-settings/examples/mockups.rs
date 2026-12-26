@@ -100,6 +100,7 @@ fn sample_state() -> State {
             grants: gh0st_core::sandbox::Grants {
                 mic: false,
                 nettools: file == "raspyjack.desktop",
+                root: file == "raspyjack.desktop",
                 ..Default::default()
             },
         },
@@ -112,6 +113,11 @@ fn sample_state() -> State {
             "files.desktop" | "camera.desktop" | "terminal.desktop"
         ),
         nettools: file == "raspyjack.desktop",
+        root: if file == "raspyjack.desktop" {
+            gh0st_core::root::Mode::Always
+        } else {
+            gh0st_core::root::Mode::Ask
+        },
     };
     State {
         brightness: Some(80),
@@ -287,8 +293,6 @@ fn sample_state() -> State {
         keyring_ask: true,
         dark_wifi: None,
         usb_power: Some(true),
-        grove_5v: Some(true),
-        ext_5v: Some(false),
         desktop_auto: true,
         boot: [
             ("BlackLight", "blacklight.service", true),
@@ -306,6 +310,11 @@ fn sample_state() -> State {
         })
         .collect(),
         drive_automount: true,
+        ports: gh0st_core::ports::State {
+            ext_5v: Some(false),
+            grove_5v: Some(true),
+            grove_i2c: Some(true),
+        },
         country_zones: Vec::new(),
         now: "2026-11-21 14:32".into(),
         gpu_mem: GpuMem::Set(128),
@@ -399,6 +408,7 @@ fn scene(t: &Theme, st: &State, id: PageId, selected: usize, dialog: Option<Dial
         },
         bluetooth: st.bt_on,
         tools: false,
+        root: false,
         notices: 0,
     };
     widgets::status_bar(&mut c, t, &status);
@@ -537,6 +547,27 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                     "app-nettools",
                     s(PageId::App("raspyjack.desktop".into()), 10),
                 ),
+                // Root access: on by default, off blocks the app's sudo, and
+                // the warning before it may ask again.
+                (
+                    "app-root-access",
+                    s(PageId::App("music.desktop".into()), 10),
+                ),
+                (
+                    "app-root-warning",
+                    scene(
+                        &t,
+                        &st,
+                        PageId::App("music.desktop".into()),
+                        10,
+                        Some(Dialog::Confirm {
+                            title: gh0st_settings::app::ROOT_TITLE.into(),
+                            line: gh0st_settings::app::ROOT_WARNING.into(),
+                            yes: "allow",
+                            no: "cancel",
+                        }),
+                    ),
+                ),
                 ("wifi", s(PageId::Wifi, 2)),
                 (
                     "wifi-password",
@@ -658,6 +689,25 @@ fn scenes(palette: theme::Palette, all: bool) -> Vec<(&'static str, Canvas)> {
                 ("bluetooth", s(PageId::Bluetooth, 1)),
                 ("usb", s(PageId::Usb, 0)),
                 ("startup", s(PageId::Startup, 0)),
+                ("extport", s(PageId::ExtPort, 1)),
+                ("extport-mode", s(PageId::ExtPort, 2)),
+                (
+                    "extport-off",
+                    scene(
+                        &t,
+                        &State {
+                            ports: gh0st_core::ports::State {
+                                ext_5v: Some(false),
+                                grove_5v: Some(false),
+                                grove_i2c: Some(false),
+                            },
+                            ..sample_state()
+                        },
+                        PageId::ExtPort,
+                        2,
+                        None,
+                    ),
+                ),
                 ("system", s(PageId::System, 4)),
                 ("advanced", s(PageId::Advanced, 0)),
                 ("gpu-memory", s(PageId::Choose(Choice::GpuMem), 4)),
