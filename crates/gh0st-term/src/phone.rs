@@ -1,4 +1,4 @@
-//! The phone page's page in the Terminal: turn it on or off, and a QR code
+//! The Web UI page in the Terminal: turn it on or off, and a QR code
 //! that opens it logged in. The server is `gh0st-term --web`, under its
 //! own user unit, so it keeps serving while the Terminal is behind.
 
@@ -15,7 +15,7 @@ enum State {
     Asking,
     Off,
     On,
-    /// It started and stopped: the port is taken, SpaceTerm's say.
+    /// It didn't start, or stopped at once.
     Failed,
 }
 
@@ -23,6 +23,8 @@ pub struct Phone {
     state: State,
     settings: WebSettings,
     ip: Option<String>,
+    /// Why the last start failed, in the server's words.
+    why: String,
     check: Option<Job>,
     change: Option<Job>,
     settle: Option<Timer>,
@@ -36,6 +38,7 @@ impl Phone {
             state: State::Asking,
             settings: WebSettings::load_or_make(),
             ip: web::local_ipv4(),
+            why: String::new(),
             check: None,
             change: None,
             settle: None,
@@ -60,7 +63,21 @@ impl Phone {
         self.check = Some(cx.spawn(&["systemctl", "--user", "is-active", "--quiet", web::UNIT]));
     }
 
+    /// The port it serves on now, which moves when another program has ours.
+    fn reload(&mut self) {
+        self.settings = WebSettings::load_or_make();
+        self.why.clear();
+        match web::Status::read() {
+            Some(web::Status::Port(n)) => self.settings.port = n,
+            Some(web::Status::Error(e)) => self.why = e,
+            None => {}
+        }
+    }
+
     fn systemctl(&mut self, cx: &mut Cx, verb: &str) {
+        if verb != "stop" {
+            web::Status::clear();
+        }
         self.change = Some(cx.spawn(&["systemctl", "--user", verb, web::UNIT]));
         cx.busy(if verb == "stop" {
             "Turning off"
@@ -78,7 +95,7 @@ impl Default for Phone {
 
 impl Page for Phone {
     fn title(&self) -> &str {
-        "Phone"
+        "Web UI"
     }
 
     fn start(&mut self, cx: &mut Cx) {
@@ -93,19 +110,32 @@ impl Page for Phone {
             (State::On, Some(ip)) => {
                 let url = web::qr_url(ip, self.settings.port, &self.settings.code);
                 let addr = format!("http://{ip}:{}", self.settings.port);
-                ui.qr(&url, &[("Scan, or open", &addr), ("Code", &self.settings.code)]);
+                ui.qr(
+                    &url,
+                    &[("Scan, or open", &addr), ("Code", &self.settings.code)],
+                );
             }
-            (State::On, None) => ui.message(
+            (State::On, None) => ui.notice(
                 "wifi-off",
-                "The phone page is on, but this device has no network. Join Wi-Fi first.",
+                None,
+                "No network",
+                "The web UI is on. Join Wi-Fi to use it.",
+                &[],
             ),
-            (State::Failed, _) => ui.message(
-                "smartphone",
-                "It didn't stay on: another program has the port. Turn off SpaceTerm's web UI, then try again.",
-            ),
-            (State::Off, _) => ui.message(
-                "smartphone",
-                "Use this shell from your phone's browser, on the same Wi-Fi. 5 turns it on.",
+            (State::Failed, _) => {
+                let note = if self.why.is_empty() {
+                    "It stopped at once. Press 5 to try again."
+                } else {
+                    &self.why
+                };
+                ui.notice("globe", None, "It didn't stay on", note, &[]);
+            }
+            (State::Off, _) => ui.notice(
+                "globe",
+                None,
+                "The web UI is off",
+                "Use this shell from any browser on the same Wi-Fi: a phone, tablet or PC. 5 turns it on.",
+                &[],
             ),
         }
     }
@@ -146,7 +176,7 @@ impl Page for Phone {
                 if self.state == State::On {
                     self.systemctl(cx, "restart");
                 }
-                cx.toast("New code: every phone logs in again");
+                cx.toast("New code: every device logs in again");
             }
             _ => {}
         }
@@ -166,7 +196,7 @@ impl Page for Phone {
                 (_, false) => State::Off,
             };
             self.ip = web::local_ipv4();
-            self.settings = WebSettings::load_or_make();
+            self.reload();
             cx.redraw();
         } else if self.change == Some(job) {
             self.change = None;
@@ -187,6 +217,32 @@ impl Page for Phone {
             // Asked to be on and it isn't: say why.
             if was != State::On {
                 self.state = State::Failed;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gh0st_app::testing::Driver;
+
+    #[test]
+    fn off_and_failed_fit() {
+        for (name, state, why) in [
+            ("off", State::Off, ""),
+            ("failed", State::Failed, "Permission denied (os error 13)"),
+        ] {
+            let mut p = Phone::new();
+            p.fixed = true;
+            p.state = state;
+            p.why = why.into();
+            let mut d = Driver::new(p);
+            d.pump(100);
+            assert!(d.lint().is_empty(), "{name}: {:?}", d.lint());
+            if let Some(dir) = std::env::var_os("GH0ST_SHOTS") {
+                d.save(&std::path::Path::new(&dir).join(format!("web-{name}.png")))
+                    .unwrap();
             }
         }
     }

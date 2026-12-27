@@ -247,6 +247,66 @@ impl Client {
     }
 }
 
+/// Ports tried after the user's own, when another program has it:
+/// SpaceTerm's web UI shares ours.
+const SPARE_PORTS: u16 = 20;
+
+fn listen(first: u16) -> io::Result<(TcpListener, u16)> {
+    let mut busy = None;
+    for port in first..=first.saturating_add(SPARE_PORTS) {
+        match TcpListener::bind(("0.0.0.0", port)) {
+            Ok(l) => return Ok((l, port)),
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => busy = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(busy.unwrap_or_else(|| io::ErrorKind::AddrInUse.into()))
+}
+
+/// How the last start went, for the Terminal's Web UI page. A file in the
+/// user's runtime folder.
+#[derive(Debug, PartialEq)]
+pub enum Status {
+    Port(u16),
+    Error(String),
+}
+
+impl Status {
+    fn path() -> std::path::PathBuf {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(
+            // SAFETY: getuid has no failure mode.
+            || format!("/run/user/{}", unsafe { libc::getuid() }).into(),
+            std::path::PathBuf::from,
+        );
+        dir.join("gh0st-term-web")
+    }
+
+    fn parse(s: &str) -> Option<Status> {
+        match s.trim().split_once(' ')? {
+            ("port", n) => n.parse().ok().map(Status::Port),
+            ("error", e) => Some(Status::Error(e.to_string())),
+            _ => None,
+        }
+    }
+
+    pub fn read() -> Option<Status> {
+        Status::parse(&std::fs::read_to_string(Status::path()).ok()?)
+    }
+
+    fn write(&self) {
+        let line = match self {
+            Status::Port(n) => format!("port {n}\n"),
+            Status::Error(e) => format!("error {e}\n"),
+        };
+        let _ = std::fs::write(Status::path(), line);
+    }
+
+    /// Before a start, so an old run's word isn't taken for the new one's.
+    pub fn clear() {
+        let _ = std::fs::remove_file(Status::path());
+    }
+}
+
 pub struct Server {
     listener: TcpListener,
     clients: Vec<Client>,
@@ -260,8 +320,10 @@ pub struct Server {
 
 impl Server {
     pub fn bind() -> io::Result<Server> {
-        let settings = WebSettings::load_or_make();
-        let listener = TcpListener::bind(("0.0.0.0", settings.port))?;
+        let mut settings = WebSettings::load_or_make();
+        let (listener, port) = listen(settings.port)?;
+        // For this run only: the file keeps the port the user chose.
+        settings.port = port;
         listener.set_nonblocking(true)?;
         let mut name = [0u8; 256];
         // SAFETY: gethostname fills a live buffer of its stated size.
@@ -480,7 +542,7 @@ impl Server {
                 i,
                 Response::text(
                     403,
-                    "Open the address shown on the Cardputer: Terminal, Esc, Phone.",
+                    "Open the address shown on the Cardputer: Terminal, Esc, Web UI.",
                 ),
             );
             return true;
@@ -547,7 +609,7 @@ impl Server {
                         wait.max(1)
                     )
                 } else if e == "bad" {
-                    "Wrong code. Check Terminal &gt; Esc &gt; Phone on the Cardputer.".to_string()
+                    "Wrong code. Check Terminal &gt; Esc &gt; Web UI on the Cardputer.".to_string()
                 } else {
                     String::new()
                 };
@@ -844,9 +906,11 @@ pub fn main() -> i32 {
     match Server::bind() {
         Ok(s) => {
             eprintln!("gh0st-term --web: listening on port {}", s.port());
+            Status::Port(s.port()).write();
             s.run()
         }
         Err(e) => {
+            Status::Error(e.to_string()).write();
             eprintln!("gh0st-term --web: can't use the port: {e}");
             1
         }

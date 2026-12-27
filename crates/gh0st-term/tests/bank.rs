@@ -56,7 +56,7 @@ fn the_phone_page_opens_from_scroll_mode() {
     let mut d = Driver::new(Term::new(opts));
     d.pump(200);
     d.keys("fn+space\na");
-    assert_eq!(d.title(), "Phone");
+    assert_eq!(d.title(), "Web UI");
     d.pump(500);
     assert!(d.lint().is_empty(), "{:?}", d.lint());
 }

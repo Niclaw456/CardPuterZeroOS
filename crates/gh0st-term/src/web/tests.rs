@@ -161,3 +161,25 @@ fn a_phone_logs_in_and_types() {
     assert!(kept.contains("Keep-Me"));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// SpaceTerm has our port: the next free one serves.
+#[test]
+fn a_busy_port_moves_to_a_free_one() {
+    let taken = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    if port > u16::MAX - SPARE_PORTS {
+        return;
+    }
+    let (_l, got) = listen(port).unwrap();
+    assert!(got > port && got <= port + SPARE_PORTS, "{got}");
+}
+
+#[test]
+fn status_reads_back() {
+    assert_eq!(Status::parse("port 8081\n"), Some(Status::Port(8081)));
+    assert_eq!(
+        Status::parse("error Permission denied (os error 13)\n"),
+        Some(Status::Error("Permission denied (os error 13)".into()))
+    );
+    assert_eq!(Status::parse(""), None);
+}

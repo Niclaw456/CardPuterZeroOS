@@ -1,4 +1,4 @@
-The Terminal's phone page (`gh0st-term --web`, `docs/terminal.md`).
+The Terminal's web UI (`gh0st-term --web`, `docs/terminal.md`).
 
 - `index.html`, `login.html`, `app.js`, `app.css`, `icon.png`: from
   SpaceTerm (github.com/Niclaw456/cardterm), MIT, Nico Lopez. Its server

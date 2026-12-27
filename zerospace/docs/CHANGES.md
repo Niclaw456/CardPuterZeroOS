@@ -28,6 +28,12 @@ can come from.
   `JobKind::BootStart`, and the `startup` import. The helper's `boot-start`
   verb starts only what `/var/lib/gh0st/boot-off` lists.
 
+## The Terminal's Web UI
+
+- Was "Phone". `gh0st-term --web` takes the next free port when 8080 is
+  busy, and leaves `port N` or `error ...` in `$XDG_RUNTIME_DIR/gh0st-term-web`
+  for the page (`src/phone.rs`, `web::Status`). Its messages wrap now.
+
 ## Merge of Gh0st OS v0.7.2
 
 - Conflicts: README kept ours, with ExtPort and Root access added.

@@ -1906,7 +1906,7 @@ impl Page for Term {
         c.add(on(Command::action(cmd::BANK, "Copy bank")
             .keys("y")
             .opens()));
-        c.add(on(Command::action(cmd::PHONE, "Phone").keys("a").opens()));
+        c.add(on(Command::action(cmd::PHONE, "Web UI").keys("a").opens()));
         c.group("Tabs");
         c.add(on(Command::action(cmd::NEW_TAB, "New tab").keys("o")));
         if self.tabs.len() > 1 {

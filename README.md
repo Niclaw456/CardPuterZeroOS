@@ -58,8 +58,8 @@ so the device stays usable even if its screen breaks. 480p and 360p save
 memory. The Raspberry Pi desktop is switched off.
 
 💻 **Terminal** with tabs, history, find and select. **Fn+Y** opens the
-copy bank (saved snippets, pinned and most used first). **Phone** puts the
-shell in your phone's browser through a QR code, in about 3 MB of memory.
+copy bank (saved snippets, pinned and most used first). **Web UI** puts the
+shell in any browser on your Wi-Fi through a QR code, in about 3 MB of memory.
 
 📷 **Camera** (Gh0st's, built for M5's camera library): 8 MP photos, 1080p
 and 720p video with sound, zoom, a timer, a grid and a gallery that plays
