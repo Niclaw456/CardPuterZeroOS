@@ -14,6 +14,8 @@ pub mod key {
     pub const CURSOR: &str = "gh0st.term.cursor";
     /// A tapped Esc goes to the program, as in stock's CLI; Fn+Esc opens the menu.
     pub const ESC_PROGRAM: &str = "gh0st.term.esc_program";
+    /// The web UI's port, when the user picked one. 0 is none.
+    pub const WEB_PORT: &str = "gh0st.term.web_port";
 }
 
 pub const WINDOWS: &[&str] = &["80x24", "100x30", "120x40", "132x43"];

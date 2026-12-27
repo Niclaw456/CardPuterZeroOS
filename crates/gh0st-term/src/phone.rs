@@ -2,11 +2,14 @@
 //! that opens it logged in. The server is `gh0st-term --web`, under its
 //! own user unit, so it keeps serving while the Terminal is behind.
 
+use crate::prefs::key;
 use crate::web::{self, WebSettings};
 use gh0st_app::prelude::*;
 
 const TOGGLE: u32 = 1;
 const NEW_CODE: u32 = 2;
+const PORT: u32 = 3;
+const ASK_PORT: u32 = 1;
 /// How long a start gets before we look whether it stayed up.
 const SETTLE_MS: u64 = 600;
 
@@ -72,6 +75,18 @@ impl Phone {
             Some(web::Status::Error(e)) => self.why = e,
             None => {}
         }
+    }
+
+    /// Empty goes back to the usual port.
+    fn ask_port(&self, value: &str, error: Option<&str>, cx: &mut Cx) {
+        let mut d = Dialog::text("Port", &web::DEFAULT_PORT.to_string())
+            .value(value)
+            .line("1024 to 65535. If it's busy, the next free one is used.")
+            .yes("save");
+        if let Some(why) = error {
+            d = d.error(why);
+        }
+        cx.ask(ASK_PORT, d);
     }
 
     fn systemctl(&mut self, cx: &mut Cx, verb: &str) {
@@ -155,6 +170,11 @@ impl Page for Phone {
                 .keys("n")
                 .chip(7, "refresh-cw", "New code"),
         );
+        c.add(
+            Command::action(PORT, format!("Port {}", self.settings.port))
+                .keys("p")
+                .opens(),
+        );
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
@@ -170,6 +190,7 @@ impl Page for Phone {
                 };
                 self.systemctl(cx, verb);
             }
+            PORT => self.ask_port(&self.settings.port.to_string(), None, cx),
             NEW_CODE => {
                 self.settings = WebSettings::renew();
                 // A restart logs every phone out: sessions live in the server.
@@ -179,6 +200,30 @@ impl Page for Phone {
                 cx.toast("New code: every device logs in again");
             }
             _ => {}
+        }
+        cx.redraw();
+    }
+
+    fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        let (ASK_PORT, Answer::Yes(text)) = (id, answer) else {
+            return;
+        };
+        let text = text.trim();
+        let port = if text.is_empty() {
+            Some(web::DEFAULT_PORT)
+        } else {
+            text.parse().ok().and_then(web::valid_port)
+        };
+        let Some(port) = port else {
+            self.ask_port(text, Some("A number from 1024 to 65535"), cx);
+            return;
+        };
+        cx.settings().set_int(key::WEB_PORT, port.into());
+        self.settings.port = port;
+        if self.state == State::On {
+            self.systemctl(cx, "restart");
+        } else {
+            cx.toast(&format!("Port {port}, once it's on"));
         }
         cx.redraw();
     }
@@ -197,6 +242,10 @@ impl Page for Phone {
             };
             self.ip = web::local_ipv4();
             self.reload();
+            let want = WebSettings::load_or_make().port;
+            if self.state == State::On && self.settings.port != want {
+                cx.toast(&format!("{want} is busy: using {}", self.settings.port));
+            }
             cx.redraw();
         } else if self.change == Some(job) {
             self.change = None;
@@ -226,6 +275,39 @@ impl Page for Phone {
 mod tests {
     use super::*;
     use gh0st_app::testing::Driver;
+
+    #[test]
+    fn the_port_is_the_users() {
+        let mut p = Phone::new();
+        p.fixed = true;
+        p.state = State::Off;
+        p.settings.port = 8080;
+        let mut d = Driver::new(p);
+        d.pump(100);
+        d.keys("p");
+        d.pump(100);
+        assert!(d.lint().is_empty(), "{:?}", d.lint());
+        if let Some(dir) = std::env::var_os("GH0ST_SHOTS") {
+            d.save(&std::path::Path::new(&dir).join("web-port.png"))
+                .unwrap();
+        }
+        // Too low is refused and stays open; a good one is kept.
+        d.keys(&"backspace\n".repeat(4));
+        d.keys("type 80");
+        d.keys("enter");
+        d.pump(100);
+        assert!(d.dialog().is_some(), "80 is refused");
+        d.keys(&"backspace\n".repeat(2));
+        d.keys("type 9000");
+        d.keys("enter");
+        d.pump(100);
+        assert_eq!(d.toast(), Some("Port 9000, once it's on"));
+        let file = d.home().with_file_name("config.json");
+        let saved = gh0st_core::config::Config::load(&file);
+        assert_eq!(saved.get_int(key::WEB_PORT), Some(9000));
+        assert_eq!(web::valid_port(80), None);
+        assert_eq!(web::valid_port(70000), None);
+    }
 
     #[test]
     fn off_and_failed_fit() {

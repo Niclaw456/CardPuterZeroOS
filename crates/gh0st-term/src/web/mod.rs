@@ -28,7 +28,7 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-pub use settings::{WebSettings, local_ipv4, qr_url};
+pub use settings::{DEFAULT_PORT, WebSettings, local_ipv4, qr_url, valid_port};
 
 /// Output kept for a phone that connects later or reloads.
 const REPLAY: usize = 256 << 10;

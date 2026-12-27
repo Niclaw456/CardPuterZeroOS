@@ -147,7 +147,8 @@ the address and the access code; New code logs every device out.
 - Settings are SpaceTerm's `~/.config/spaceterm/web.json`, so the code a
   phone knows still works; its other keys are kept. Port 8080 by default:
   if another program has it (SpaceTerm's web UI), the next free one up to
-  20 above serves for that run, and the page shows it.
+  20 above serves for that run, and the page shows it. Port in the page's
+  menu (`p`) picks another, kept as `gh0st.term.web_port`.
 - Safety: the code, five wrong tries lock a phone out (1 minute, doubling
   to 30), fifty from anywhere in ten minutes lock all for five. Only
   addresses, `.local` names and this host's name are answered, against

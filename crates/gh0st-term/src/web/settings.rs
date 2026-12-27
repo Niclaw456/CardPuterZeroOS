@@ -2,6 +2,7 @@
 //! so the access code a phone already knows still works. Missing keys are
 //! made and saved; keys of SpaceTerm's we don't use are kept.
 
+use gh0st_core::config::{Config, default_path};
 use gh0st_core::json::{self, Value};
 use std::path::PathBuf;
 
@@ -12,6 +13,11 @@ const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 pub struct WebSettings {
     pub port: u16,
     pub code: String,
+}
+
+/// Below 1024 is root's.
+pub fn valid_port(n: i64) -> Option<u16> {
+    u16::try_from(n).ok().filter(|n| *n >= 1024)
 }
 
 pub fn path() -> PathBuf {
@@ -76,6 +82,12 @@ impl WebSettings {
         if changed {
             save(&kv);
         }
+        // The Web UI page's Port wins. It isn't written here, so SpaceTerm
+        // keeps its own.
+        let port = Config::load(&default_path())
+            .get_int(crate::prefs::key::WEB_PORT)
+            .and_then(valid_port)
+            .unwrap_or(port);
         WebSettings { port, code }
     }
 

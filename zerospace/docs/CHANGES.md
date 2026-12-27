@@ -32,7 +32,8 @@ can come from.
 
 - Was "Phone". `gh0st-term --web` takes the next free port when 8080 is
   busy, and leaves `port N` or `error ...` in `$XDG_RUNTIME_DIR/gh0st-term-web`
-  for the page (`src/phone.rs`, `web::Status`). Its messages wrap now.
+  for the page (`src/phone.rs`, `web::Status`). Port in its menu is
+  `gh0st.term.web_port`. Its messages wrap now.
 
 ## Merge of Gh0st OS v0.7.2
 
