@@ -84,16 +84,7 @@ fn undo_borrowed_bluetooth() {
     let (Some(mark), Some(boot)) = (rfkill::borrowed_path(), rfkill::boot_id()) else {
         return;
     };
-    rfkill::undo_borrowed(&mark, &boot, || {
-        rfkill::set(rfkill::Radio::Bluetooth, true).is_ok()
-            || std::process::Command::new("pkexec")
-                .args(["/usr/libexec/gh0st-helper", "rfkill", "bluetooth", "off"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-    });
+    rfkill::undo_borrowed(&mark, &boot, crate::bluetooth::block);
 }
 
 pub fn main(args: &[String]) -> i32 {
@@ -114,6 +105,11 @@ pub fn main(args: &[String]) -> i32 {
     }
     if !test {
         undo_borrowed_bluetooth();
+        // Before the adapter is up too: the kernel gives a switch that
+        // comes later the same state.
+        if gh0st_core::rfkill::hold_bluetooth_off() {
+            crate::bluetooth::block();
+        }
     }
     let mut conn = match Conn::session() {
         Ok(c) => c,

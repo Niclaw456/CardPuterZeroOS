@@ -153,6 +153,9 @@ pub mod key {
     /// With the lock password off, ask for the keyring after boot. Off:
     /// it opens when an app first needs a password.
     pub const KEYRING_ASK: &str = "gh0st.keyring.ask_at_start";
+    /// Bluetooth as the user left it in Settings. The session holds an off
+    /// at boot; unset, nothing is held.
+    pub const BLUETOOTH: &str = "gh0st.bluetooth";
     /// A screen on the HDMI port starts the Desktop with the device's
     /// panel mirrored, at boot or when plugged in. On by default: a
     /// broken panel still leaves the device usable.

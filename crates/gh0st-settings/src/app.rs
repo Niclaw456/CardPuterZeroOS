@@ -1271,6 +1271,8 @@ impl Settings {
                 self.bt_open(cx);
                 let on = self.state.bt_on;
                 self.state.bt_on = !on;
+                // First, so the session never blocks what the user turns on.
+                cx.settings().set_bool(key::BLUETOOTH, !on);
                 if !on && let Some(mark) = &self.bt_mark {
                     rfkill::mark_borrowed(mark, false);
                 }

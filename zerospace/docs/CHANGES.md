@@ -28,6 +28,12 @@ can come from.
   `JobKind::BootStart`, and the `startup` import. The helper's `boot-start`
   verb starts only what `/var/lib/gh0st/boot-off` lists.
 
+## Bluetooth keeps its off
+
+- Settings writes `gh0st.bluetooth` (`config.rs`, `app.rs`). The session
+  blocks the radio at its start, and when an adapter powers on within 180 s
+  of boot against that off (`rfkill::hold_bluetooth_off`, `bluetooth.rs`).
+
 ## The Terminal's Web UI
 
 - Was "Phone". `gh0st-term --web` takes the next free port when 8080 is

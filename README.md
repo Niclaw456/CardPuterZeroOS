@@ -45,6 +45,7 @@ including NOVA, and a choice of Inter or a pixel font everywhere.
   Ask once, Never or Always. Your own `sudo` in SSH and the Terminal still
   asks for nothing; `zerospace-sudo-asks` makes it ask too (`off` undoes
   it).
+- **Bluetooth stays off** after a restart when you turned it off.
 - **Esc hold:** close an app after 0.5 s to 3 s, not only 3 s.
 - **Start at boot:** System > Start at boot lists every Store app's
   service, with a switch to keep it from starting. Off, it starts when

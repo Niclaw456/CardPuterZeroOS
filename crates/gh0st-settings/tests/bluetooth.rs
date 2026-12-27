@@ -47,6 +47,12 @@ fn flip(
     d.keys("x\nx\nx\nenter").pump(200);
     assert_eq!(d.title(), "Bluetooth");
     d.keys("enter").pump(200).jobs(3000);
+    let saved = gh0st_core::config::Config::load(&d.home().with_file_name("config.json"));
+    assert_eq!(
+        saved.get_bool(gh0st_core::config::key::BLUETOOTH),
+        Some(!on),
+        "kept for the next boot"
+    );
     let set = format!("Set /org/bluez/hci0 Powered={}", !on);
     (
         std::fs::read_to_string(log).unwrap_or_default(),

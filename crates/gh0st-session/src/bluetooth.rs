@@ -3,7 +3,8 @@
 //! BlueZ reconnects a classic audio device only after a dropped link, never
 //! when Bluetooth turns on. So when the adapter powers on, or the session
 //! starts with it on, this connects every paired, trusted device that
-//! plays sound, as a phone does. The one Settings marks first goes first. It follows the adapter's Powered on the
+//! plays sound, as a phone does. An adapter that powers on at boot against
+//! the user's off is blocked again instead. The one Settings marks first goes first. It follows the adapter's Powered on the
 //! system bus and nothing else: no timer, and devices a scan finds never
 //! reach it.
 
@@ -27,11 +28,41 @@ enum Call {
     Objects,
 }
 
-#[derive(Default)]
+/// Blocks the radio, straight or through the helper.
+pub fn block() -> bool {
+    use gh0st_core::rfkill;
+    rfkill::set(rfkill::Radio::Bluetooth, true).is_ok()
+        || std::process::Command::new("pkexec")
+            .args(["/usr/libexec/gh0st-helper", "rfkill", "bluetooth", "off"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
+/// Blocks an adapter the user left off. True if it did.
+fn held_off() -> bool {
+    gh0st_core::rfkill::hold_bluetooth_off() && block()
+}
+
 pub struct Reconnect {
     conn: Option<Conn>,
     pending: Pending<Call>,
     powered: bool,
+    /// `held_off`; a test's own.
+    hold: fn() -> bool,
+}
+
+impl Default for Reconnect {
+    fn default() -> Reconnect {
+        Reconnect {
+            conn: None,
+            pending: Pending::default(),
+            powered: false,
+            hold: held_off,
+        }
+    }
 }
 
 impl Reconnect {
@@ -162,7 +193,7 @@ impl Reconnect {
             }
         }
         self.powered = adapter_on;
-        if !adapter_on {
+        if !adapter_on || (self.hold)() {
             return;
         }
         // The marked one first, then the rest as BlueZ lists them.
@@ -286,6 +317,7 @@ mod tests {
         let (a, b) = gh0st_dbus::conn::pair().unwrap();
         let mut peer = Conn::raw(b).unwrap();
         let mut r = Reconnect::new(Conn::raw(a).unwrap());
+        r.hold = || false;
         assert!(round(&mut r, &mut peer, false).is_empty(), "off: nothing");
 
         let on = Message::signal("/org/bluez/hci0", bus::PROPERTIES, "PropertiesChanged")
@@ -298,5 +330,20 @@ mod tests {
             round(&mut r, &mut peer, true),
             ["/org/bluez/hci0/dev_SPEAKER"]
         );
+    }
+
+    #[test]
+    fn an_adapter_the_user_left_off_is_blocked_and_connects_nothing() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static HELD: AtomicU32 = AtomicU32::new(0);
+        let (a, b) = gh0st_dbus::conn::pair().unwrap();
+        let mut peer = Conn::raw(b).unwrap();
+        let mut r = Reconnect::new(Conn::raw(a).unwrap());
+        r.hold = || {
+            HELD.fetch_add(1, Ordering::Relaxed);
+            true
+        };
+        assert!(round(&mut r, &mut peer, true).is_empty());
+        assert_eq!(HELD.load(Ordering::Relaxed), 1);
     }
 }

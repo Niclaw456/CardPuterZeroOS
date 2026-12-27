@@ -83,6 +83,32 @@ pub fn boot_id() -> Option<String> {
     Some(id.trim().to_string()).filter(|id| !id.is_empty())
 }
 
+/// How long after boot the user's off is held, in seconds. Raspberry Pi's
+/// bthelper powers the adapter on some seconds after login. Later than
+/// this, whatever turned it on was asked to.
+const HOLD_SECS: f64 = 180.0;
+
+/// Whether the session should block Bluetooth now: the user left it off,
+/// the boot is fresh, and no app turned it on for itself since.
+/// systemd-rfkill should restore the block, but a power cut loses its save.
+pub fn hold_bluetooth_off() -> bool {
+    use crate::config::{Config, default_path, key};
+    let up = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
+    let mark = borrowed_path().and_then(|p| std::fs::read_to_string(p).ok());
+    holds(
+        Config::load(&default_path()).get_bool(key::BLUETOOTH),
+        &up,
+        mark.as_deref(),
+        boot_id().as_deref(),
+    )
+}
+
+fn holds(choice: Option<bool>, uptime: &str, mark: Option<&str>, boot: Option<&str>) -> bool {
+    let up: Option<f64> = uptime.split(' ').next().and_then(|s| s.parse().ok());
+    let borrowed = mark.is_some_and(|m| Some(m.trim()) == boot);
+    choice == Some(false) && up.is_some_and(|s| s < HOLD_SECS) && !borrowed
+}
+
 /// Sets the mark at `path` for this boot, or clears it. Best effort:
 /// without it, only a power off with the radio borrowed goes wrong.
 pub fn mark_borrowed(path: &std::path::Path, on: bool) {
@@ -141,6 +167,17 @@ mod tests {
         mark_borrowed(&path, false);
         assert!(!path.exists());
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_off_is_held_only_while_the_boot_is_fresh() {
+        let boot = Some("b");
+        assert!(holds(Some(false), "21.40 60.1\n", None, boot));
+        assert!(holds(Some(false), "21.40 60.1\n", Some("older"), boot));
+        assert!(!holds(Some(false), "21.40 60.1\n", Some("b\n"), boot));
+        assert!(!holds(Some(false), "900.0 60.1\n", None, boot));
+        assert!(!holds(Some(true), "21.40 60.1\n", None, boot));
+        assert!(!holds(None, "21.40 60.1\n", None, boot), "never chosen");
     }
 
     #[test]
